@@ -2889,3 +2889,143 @@ end;
 $$ language plpgsql security definer set search_path = public, pg_temp;
 revoke execute on function delete_account(uuid) from public, anon, authenticated;
 grant execute on function delete_account(uuid) to service_role;
+
+-- A sign-in token already on a phone or browser can outlive the account by up
+-- to an hour. Refuse everything it tries to write. (delete_account itself runs
+-- as the server, where auth.uid() is null.)
+create or replace function refuse_deleted_member()
+returns trigger as $$
+begin
+  if auth.uid() is not null
+     and exists (select 1 from profiles where id = auth.uid() and deleted_at is not null) then
+    raise exception 'This account has been deleted.';
+  end if;
+  if tg_op = 'DELETE' then return old; end if;
+  return new;
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+
+drop trigger if exists refuse_deleted_member_trigger on profiles;
+create trigger refuse_deleted_member_trigger before insert or update or delete on profiles
+  for each row execute procedure refuse_deleted_member();
+drop trigger if exists refuse_deleted_member_trigger on listings;
+create trigger refuse_deleted_member_trigger before insert or update or delete on listings
+  for each row execute procedure refuse_deleted_member();
+drop trigger if exists refuse_deleted_member_trigger on conversations;
+create trigger refuse_deleted_member_trigger before insert or update or delete on conversations
+  for each row execute procedure refuse_deleted_member();
+drop trigger if exists refuse_deleted_member_trigger on messages;
+create trigger refuse_deleted_member_trigger before insert or update or delete on messages
+  for each row execute procedure refuse_deleted_member();
+drop trigger if exists refuse_deleted_member_trigger on saved_listings;
+create trigger refuse_deleted_member_trigger before insert or update or delete on saved_listings
+  for each row execute procedure refuse_deleted_member();
+drop trigger if exists refuse_deleted_member_trigger on tbr_entries;
+create trigger refuse_deleted_member_trigger before insert or update or delete on tbr_entries
+  for each row execute procedure refuse_deleted_member();
+drop trigger if exists refuse_deleted_member_trigger on library_locations;
+create trigger refuse_deleted_member_trigger before insert or update or delete on library_locations
+  for each row execute procedure refuse_deleted_member();
+drop trigger if exists refuse_deleted_member_trigger on location_reports;
+create trigger refuse_deleted_member_trigger before insert or update or delete on location_reports
+  for each row execute procedure refuse_deleted_member();
+drop trigger if exists refuse_deleted_member_trigger on reviews;
+create trigger refuse_deleted_member_trigger before insert or update or delete on reviews
+  for each row execute procedure refuse_deleted_member();
+drop trigger if exists refuse_deleted_member_trigger on disputes;
+create trigger refuse_deleted_member_trigger before insert or update or delete on disputes
+  for each row execute procedure refuse_deleted_member();
+
+-- Photos live in storage, which has no such trigger, so its policy checks too.
+drop policy if exists "Users can upload photos to their own folder" on storage.objects;
+create policy "Users can upload photos to their own folder" on storage.objects
+  for insert with check (
+    bucket_id = 'book-photos'
+    and auth.uid()::text = (storage.foldername(name))[1]
+    and exists (select 1 from public.profiles p where p.id = auth.uid() and p.deleted_at is null)
+  );
+
+-- Same as shared backend 6/6, plus: no new messages once either side is gone.
+drop policy if exists "Participants can send chat messages" on messages;
+create policy "Participants can send chat messages" on messages
+  for insert with check (
+    kind = 'chat'
+    and auth.uid() = sender_id
+    and exists (
+      select 1 from conversations c
+      where c.id = conversation_id and c.type = 'exchange'
+        and auth.uid() in (c.buyer_id, c.seller_id)
+        and not exists (select 1 from profiles p where p.id in (c.buyer_id, c.seller_id) and p.deleted_at is not null)
+    )
+  );
+
+-- Same as before, but a deleted member's books can't start a conversation.
+create or replace function start_conversation(p_listing_id uuid)
+returns jsonb as $$
+declare
+  v_seller uuid;
+  v_id uuid;
+begin
+  if auth.uid() is null then return jsonb_build_object('status', 'not_allowed'); end if;
+  select l.user_id into v_seller from listings l join profiles p on p.id = l.user_id
+  where l.id = p_listing_id and l.status <> 'removed' and p.deleted_at is null;
+  if not found then return jsonb_build_object('status', 'not_found'); end if;
+  if v_seller = auth.uid() then return jsonb_build_object('status', 'own_listing'); end if;
+  insert into conversations (listing_id, buyer_id, seller_id) values (p_listing_id, auth.uid(), v_seller)
+  on conflict (listing_id, buyer_id) do nothing
+  returning id into v_id;
+  if v_id is null then
+    select id into v_id from conversations where listing_id = p_listing_id and buyer_id = auth.uid();
+  end if;
+  return jsonb_build_object('status', 'ok', 'id', v_id);
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+
+-- Same as before, but deleted members can't be given credits…
+create or replace function admin_update_user_credits(p_user_id uuid, p_credits integer)
+returns boolean as $$
+declare
+  v_before integer;
+  v_delta integer;
+begin
+  if not exists (select 1 from profiles where id = auth.uid() and is_admin = true) then
+    raise exception 'Not authorized.';
+  end if;
+
+  select credits into v_before from profiles where id = p_user_id and deleted_at is null;
+  if v_before is null then
+    raise exception 'User not found.';
+  end if;
+
+  v_delta := p_credits - v_before;
+  if v_delta = 0 then
+    return true;
+  end if;
+
+  perform set_config('app.bypass_credit_guard', 'true', true);
+  update profiles set credits = p_credits where id = p_user_id;
+
+  insert into credit_transactions (user_id, amount, reason) values (p_user_id, v_delta, 'admin_adjustment');
+  return true;
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+
+-- …and don't appear in the Users list or broadcasts.
+create or replace function admin_list_users(p_user_ids uuid[] default null)
+returns table (
+  id uuid, username text, email text, city text, state text, zip text,
+  created_at timestamptz, is_admin boolean, credits integer, marketing_opt_out boolean
+) as $$
+begin
+  if not exists (select 1 from profiles p where p.id = auth.uid() and p.is_admin = true) then
+    return;
+  end if;
+  return query
+    select p.id, p.username::text, p.email, p.city, p.state, p.zip,
+           p.created_at, p.is_admin, p.credits, p.marketing_opt_out
+    from profiles p
+    where p.deleted_at is null and (p_user_ids is null or p.id = any(p_user_ids))
+    order by p.created_at desc;
+end;
+$$ language plpgsql stable security definer set search_path = public, pg_temp;
+-- ──────────────────────────────────────────────────────────────────────────────
