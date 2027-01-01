@@ -545,6 +545,14 @@ describe('MessagesTab — the other member deleted their account', () => {
     expect(queryByPlaceholderText('Write a message…')).toBeNull()
   })
 
+  it('explains a cancelled exchange in the thread', () => {
+    const { container } = render(
+      <MessagesTab exchanges={[{ ...gone, exchange_status: 'cancelled' }]} userId="me" isDemo={true} selectedId="convo-2" onSelectId={vi.fn()} />
+    )
+    expect(container.textContent).toContain('This exchange was cancelled because the seller deleted their account.')
+    expect(container.textContent).not.toContain('This member deleted their account.')
+  })
+
   it('still shows the book, with the way back to it', () => {
     const { container } = show()
     expect(container.textContent).toContain('Sapiens')

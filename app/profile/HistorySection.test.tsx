@@ -202,9 +202,18 @@ describe('HistorySection — the other member deleted their account', () => {
   it('explains a cancelled exchange, with nothing to rate', () => {
     const { container } = show({ exchange_status: 'cancelled' })
     expect(container.textContent).toContain('The Hobbit')
-    expect(container.textContent).toContain('Cancelled: the other member deleted their account')
+    expect(container.textContent).toContain('Cancelled')
+    expect(container.textContent).toContain('the seller deleted their account')
+    expect(container.textContent).toContain("We've returned your credits")
     expect(container.textContent).not.toContain('Rate Seller')
     expect(container.textContent).not.toContain('Bought from')
+  })
+
+  it('tells a seller whose buyer left that the book is back up', () => {
+    const { container } = show({ exchange_status: 'cancelled', buyer_id: 'them', seller_id: 'me', seller: {}, buyer: gone })
+    expect(container.textContent).toContain('the buyer deleted their account')
+    expect(container.textContent).toContain("We've put your book back on the shelf")
+    expect(container.textContent).not.toContain('credits')
   })
 
   it('keeps a finished purchase under Deleted user, with no rating link or Rate button', () => {
