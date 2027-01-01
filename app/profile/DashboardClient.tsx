@@ -1304,12 +1304,15 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
               onPhoneVerified={() => router.refresh()}
             />
             <div style={{ borderTop: '1px dashed #E7DCCB', paddingTop: 16 }}>
-              <form action="/auth/signout" method="post">
+              <form action="/auth/signout">
                 <button className="font-bold text-sm hover:text-red-400 transition-colors"
                   style={{ background: 'none', border: 'none', color: '#8A8178', cursor: 'pointer' }}>
                   Sign Out
                 </button>
               </form>
+              <Link href="/profile/delete" className="inline-block mt-4 text-[13px] font-semibold underline" style={{ color: '#8A8178' }}>
+                Delete account
+              </Link>
             </div>
           </div>
         )}

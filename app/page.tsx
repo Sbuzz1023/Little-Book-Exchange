@@ -124,7 +124,7 @@ function ArrowRight() {
   )
 }
 
-export default async function HomePage() {
+export default async function HomePage({ searchParams }: { searchParams?: { account_deleted?: string } }) {
   const [{ stats, books, avatars }, isLoggedIn] = await Promise.all([getHomeData(), getIsLoggedIn()])
 
   return (
@@ -132,6 +132,9 @@ export default async function HomePage() {
       <WelcomeBonusModal />
 
       <div className="home-v2">
+        {searchParams?.account_deleted === '1' && (
+          <p role="status" className="home-notice">Your account has been deleted.</p>
+        )}
         {/* ---------- HERO ---------- */}
         <section className="hero">
           <div className="wrap hero-grid">

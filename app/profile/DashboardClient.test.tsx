@@ -894,3 +894,17 @@ describe('DashboardClient — deleted members and used phone numbers', () => {
     expect(wallet().textContent).not.toContain('1')
   })
 })
+
+describe('DashboardClient — Profile tab', () => {
+  it('links to the delete account page', () => {
+    render(<DashboardClient {...baseProps} exchanges={[]} defaultTab="account" />)
+    expect(screen.getByRole('link', { name: 'Delete account' })).toHaveAttribute('href', '/profile/delete')
+  })
+
+  it('signs out with a GET, the only method /auth/signout answers', () => {
+    render(<DashboardClient {...baseProps} exchanges={[]} defaultTab="account" />)
+    const form = screen.getByRole('button', { name: 'Sign Out' }).closest('form')!
+    expect(form.getAttribute('action')).toBe('/auth/signout')
+    expect(form.method).toBe('get')
+  })
+})

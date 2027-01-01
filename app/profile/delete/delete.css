@@ -1,0 +1,25 @@
+/* Delete your account — nests under .home-v2 (app/home.css) for its tokens. */
+.home-v2 .da-page { max-width: 620px; padding-top: 36px; padding-bottom: 80px; }
+.home-v2 .da-card { background: var(--surface); border-radius: 20px; box-shadow: var(--shadow); padding: 32px 34px 34px; }
+.home-v2 .da-card h1 { font-size: 32px; line-height: 1.15; margin-bottom: 16px; }
+.home-v2 .da-lead { font-weight: 700; color: var(--ink-soft); }
+.home-v2 .da-list { margin: 10px 0 26px; padding-left: 20px; list-style: disc; color: var(--ink-soft); }
+.home-v2 .da-list li { margin-bottom: 8px; }
+.home-v2 .da-list li::marker { color: var(--brick); }
+.home-v2 .da-note { color: var(--ink-soft); }
+.home-v2 .da-label { display: block; font-weight: 800; font-size: 14px; margin-bottom: 6px; }
+.home-v2 .da-input {
+  width: 100%; padding: 12px 14px; font: inherit; color: var(--ink); background: var(--ground);
+  border: 1.5px solid var(--line); border-radius: 12px;
+}
+.home-v2 .da-input:focus { outline: none; border-color: var(--pine); }
+.home-v2 .da-error { margin-top: 12px; font-weight: 700; font-size: 14.5px; color: var(--brick); }
+.home-v2 .da-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+.home-v2 .da-delete { background: var(--brick); color: #fff; }
+.home-v2 .da-delete:hover { background: #96371F; }
+.home-v2 .da-delete:disabled { opacity: .6; cursor: default; }
+@media (max-width: 560px) {
+  .home-v2 .da-page { padding-top: 20px; }
+  .home-v2 .da-card { padding: 24px 20px 26px; }
+  .home-v2 .da-actions .btn, .home-v2 .da-actions form { width: 100%; justify-content: center; }
+}

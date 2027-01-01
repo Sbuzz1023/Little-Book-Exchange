@@ -58,6 +58,8 @@
 .home-v2 .btn-outline { background: transparent; color: var(--pine); border-color: var(--pine); }
 .home-v2 .btn-outline:hover { background: rgba(35, 74, 64, .07); color: var(--pine); transform: translateY(-1px); }
 
+.home-v2 .home-notice { padding: 14px 20px; text-align: center; font-weight: 800; background: var(--sage); color: var(--pine); }
+
 .home-v2 .link-arrow { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: 14.5px; }
 .home-v2 .link-arrow svg { transition: transform .12s ease; }
 .home-v2 .link-arrow:hover svg { transform: translateX(3px); }

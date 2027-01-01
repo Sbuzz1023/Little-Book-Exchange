@@ -28,8 +28,16 @@ vi.mock('@/lib/supabase/server', () => ({
 
 describe('homepage', () => {
   it('leaves deleted members and their removed books out of the community numbers', async () => {
-    render(await HomePage())
+    render(await HomePage({}))
     expect(counts.listings).toEqual(['neq status removed'])
     expect(counts.profiles).toEqual(['is deleted_at null'])
+  })
+
+  it('confirms a deleted account, and says nothing otherwise', async () => {
+    const plain = render(await HomePage({}))
+    expect(plain.container.textContent).not.toContain('Your account has been deleted.')
+    plain.unmount()
+    const { getByRole } = render(await HomePage({ searchParams: { account_deleted: '1' } }))
+    expect(getByRole('status').textContent).toBe('Your account has been deleted.')
   })
 })
