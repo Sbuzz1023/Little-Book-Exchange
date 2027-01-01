@@ -873,7 +873,7 @@ describe('DashboardClient — deleted members and used phone numbers', () => {
     const cancelled = { ...pendingExchange, exchange_status: 'cancelled' as const, completed_at: '2026-12-31T00:00:00.000Z', buyer: { username: null, deleted_at: '2026-12-31T00:00:00.000Z' } }
     render(<DashboardClient {...baseProps} exchanges={[cancelled]} defaultTab="exchanges" />)
     expect(screen.getByText('No active sales')).toBeInTheDocument()
-    expect(screen.getByText(/Cancelled: the other member deleted their account/)).toBeInTheDocument()
+    expect(screen.getByText(/This exchange was cancelled because the/)).toBeInTheDocument()
   })
 
   it('replaces the checklist when the phone number has already earned the credit', () => {

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { StarRatingBadge, StarRatingPicker } from '@/components/StarRating'
 import { thumbnailUrl } from '@/lib/listingPhotos'
 import { displayName } from '@/lib/displayName'
+import { cancelledMessage } from '@/lib/cancelledMessage'
 import ExchangeSectionHeader from './ExchangeSectionHeader'
 
 const COVER_GRADIENTS = [
@@ -131,10 +132,12 @@ export default function HistorySection({
               </div>
 
               <div className="flex-1 min-w-0">
+                {isCancelled && <p className="dash-xstatus is-cancelled">Cancelled</p>}
                 <p className="font-black text-[13px] truncate">{ex.listings?.title ?? 'Unknown'}</p>
+                {isCancelled ? <p className="dash-hcard-note">{cancelledMessage(role)}</p> : (
                 <div className="flex items-center gap-2 flex-wrap">
                   <p className="font-semibold text-[12px]" style={{ color: '#aaa' }}>
-                    {isCancelled ? 'Cancelled: the other member deleted their account' : isDeclined
+                    {isDeclined
                       ? (role === 'seller'
                           ? <>You declined <strong style={{ color: '#555' }}>{otherName}</strong>'s request</>
                           : <>Declined by <strong style={{ color: '#555' }}>{otherName}</strong></>)
@@ -147,6 +150,7 @@ export default function HistorySection({
                     <span className="dash-xstatus-inline is-waiting">· Auto-completed</span>
                   )}
                 </div>
+                )}
                 <p className="font-semibold text-[11px]" style={{ color: '#ccc' }}>{formatDate(ex.completed_at)}</p>
               </div>
 

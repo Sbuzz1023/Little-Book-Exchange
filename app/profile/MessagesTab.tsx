@@ -6,12 +6,14 @@ import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { StarRatingBadge } from '@/components/StarRating'
 import { thumbnailUrl } from '@/lib/listingPhotos'
+import { cancelledMessage } from '@/lib/cancelledMessage'
 import { avatarInitials } from '@/lib/avatarInitials'
 import { displayName } from '@/lib/displayName'
 
 export type MessageRow = { id: string; body: string; sender_id: string; created_at: string }
 
 export type MessagesTabExchange = {
+  exchange_status?: string
   id: string
   type?: 'exchange' | 'admin'
   listing_id?: string | null
@@ -369,7 +371,11 @@ export default function MessagesTab({
                 🔒 Announcement — replies aren't enabled
               </div>
             ) : otherDeleted(convo, userId) ? (
-              <div className="dash-msg-readonly">This member deleted their account.</div>
+              <div className="dash-msg-readonly">
+                {convo.exchange_status === 'cancelled'
+                  ? cancelledMessage(convo.seller_id === userId ? 'seller' : 'buyer')
+                  : 'This member deleted their account.'}
+              </div>
             ) : (
               <form onSubmit={send} className="dash-msg-composer">
                 <input

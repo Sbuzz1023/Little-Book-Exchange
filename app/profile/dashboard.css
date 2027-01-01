@@ -264,6 +264,10 @@
   .home-v2 .dash-hcard-dismiss { position: absolute; top: 12px; right: 14px; }
 }
 
+/* Why a cancelled exchange ended (lib/cancelledMessage.ts). */
+.home-v2 .dash-hcard-note { margin: 2px 0 4px; font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--ink-soft); }
+.home-v2 .dash-xstatus.is-cancelled { color: var(--brick); }
+
 /* Exchange status: a small coloured label above the book title — plain text with
    a dot, no fill or border, so it doesn't read as a button. */
 .home-v2 .dash-xstatus {
