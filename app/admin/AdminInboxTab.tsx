@@ -1,6 +1,7 @@
 // app/admin/AdminInboxTab.tsx
 'use client'
 import { useEffect, useRef, useState } from 'react'
+import { displayName } from '@/lib/displayName'
 import { createClient } from '@/lib/supabase/client'
 import { hasUnreadMessage } from '@/lib/adminUnread'
 
@@ -11,6 +12,7 @@ type InboxConversation = {
   repliable: boolean
   created_at: string
   adminLastReadAt: string | null
+  userDeleted: boolean
   userName: string
   messages: InboxMessage[]
 }
@@ -60,9 +62,13 @@ export default function AdminInboxTab({
     }
 
     const userIds = [...new Set(convos.map(c => c.user_id))]
-    const { data: profiles } = await supabase.from('profiles').select('id, username').in('id', userIds)
+    const { data: profiles } = await supabase.from('profiles').select('id, username, deleted_at').in('id', userIds)
     const nameMap: Record<string, string> = {}
-    for (const p of profiles ?? []) nameMap[p.id] = p.username || 'Unknown'
+    const deletedIds = new Set<string>()
+    for (const p of profiles ?? []) {
+      nameMap[p.id] = displayName(p, 'Unknown')
+      if (p.deleted_at) deletedIds.add(p.id)
+    }
 
     const { data: messages } = await supabase
       .from('messages').select('id, conversation_id, body, sender_id, created_at')
@@ -75,6 +81,7 @@ export default function AdminInboxTab({
       ...c,
       adminLastReadAt: (c as any).admin_last_read_at ?? null,
       userName: nameMap[c.user_id] ?? 'Unknown',
+      userDeleted: deletedIds.has(c.user_id),
       messages: messagesByConvo[c.id] ?? [],
     }))
     withMessages.sort((a, b) => {
@@ -161,7 +168,7 @@ export default function AdminInboxTab({
 
   if (loading) return <p className="font-bold text-[13px]" style={{ color: '#aaa' }}>Loading inbox...</p>
 
-  const visibleConversations = conversations.filter(c => showAnnouncements || c.repliable || c.id === selectedId)
+  const visibleConversations = conversations.filter(c => showAnnouncements || c.repliable || c.userDeleted || c.id === selectedId)
 
   return (
     <div>
@@ -188,7 +195,7 @@ export default function AdminInboxTab({
                   {unread && <span aria-hidden style={{ width: 7, height: 7, borderRadius: 999, background: '#f97316', display: 'inline-block' }} />}
                   {c.userName}
                 </p>
-                <p className="text-[11px] font-bold text-[#94a3b8]">{c.repliable ? 'Conversation' : 'Announcement'}</p>
+                <p className="text-[11px] font-bold text-[#94a3b8]">{c.repliable || c.userDeleted ? 'Conversation' : 'Announcement'}</p>
                 {last && <p className="text-[12px] font-semibold text-[#94a3b8] truncate mt-0.5">{last.body}</p>}
               </button>
             )
@@ -205,7 +212,7 @@ export default function AdminInboxTab({
           <>
             <div className="px-5 py-3 border-b border-[#f1f5f9]">
               <p className="font-extrabold text-[14px] text-[#1e293b]">{selected.userName}</p>
-              <p className="text-[11px] font-bold text-[#94a3b8]">{selected.repliable ? 'Repliable conversation' : 'One-shot announcement'}</p>
+              <p className="text-[11px] font-bold text-[#94a3b8]">{selected.userDeleted ? 'Closed conversation' : selected.repliable ? 'Repliable conversation' : 'One-shot announcement'}</p>
             </div>
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2">
               {selected.messages.length === 0 && (
@@ -217,6 +224,9 @@ export default function AdminInboxTab({
                 </div>
               ))}
             </div>
+            {selected.userDeleted ? (
+              <p className="px-4 py-3 border-t border-[#f1f5f9] text-center font-bold text-[13px] text-[#94a3b8]">This member deleted their account.</p>
+            ) : (
             <form onSubmit={send} className="px-4 py-3 border-t border-[#f1f5f9] flex gap-2">
               <input value={body} onChange={e => setBody(e.target.value)} placeholder="Reply…"
                 className="flex-1 border-2 border-[#e2e8f0] rounded-xl px-3 py-2 font-semibold text-[13px] focus:outline-none focus:border-bk-orange" />
@@ -225,6 +235,7 @@ export default function AdminInboxTab({
                 Send
               </button>
             </form>
+            )}
           </>
         )}
       </div>

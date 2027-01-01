@@ -28,6 +28,11 @@ describe('Nav — which pages get the folk-editorial nav', () => {
     expect(rendersFolkNav('/listings/abc-123/edit')).toBe(true)
   })
 
+  it('uses the folk nav on the Dashboard and the delete account page', () => {
+    expect(rendersFolkNav('/profile')).toBe(true)
+    expect(rendersFolkNav('/profile/delete')).toBe(true)
+  })
+
   it('keeps the classic nav on pages not yet reskinned', () => {
     expect(rendersFolkNav('/admin')).toBe(false)
     expect(rendersFolkNav('/sellers/abc-123/reviews')).toBe(false)

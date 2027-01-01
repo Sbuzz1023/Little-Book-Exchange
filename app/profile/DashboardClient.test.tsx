@@ -865,3 +865,46 @@ describe('DashboardClient — following the ?tab= in the URL', () => {
     expect(new URLSearchParams(window.location.search).get('success')).toBe('1')
   })
 })
+
+describe('DashboardClient — deleted members and used phone numbers', () => {
+  const unclaimed = { ...baseProps.profile, email_verified: true, phone_verified: true, onboarding_bonus_claimed: false }
+
+  it('moves a cancelled exchange out of Sold and into History', () => {
+    const cancelled = { ...pendingExchange, exchange_status: 'cancelled' as const, completed_at: '2026-12-31T00:00:00.000Z', buyer: { username: null, deleted_at: '2026-12-31T00:00:00.000Z' } }
+    render(<DashboardClient {...baseProps} exchanges={[cancelled]} defaultTab="exchanges" />)
+    expect(screen.getByText('No active sales')).toBeInTheDocument()
+    expect(screen.getByText(/Cancelled: the other member deleted their account/)).toBeInTheDocument()
+  })
+
+  it('replaces the checklist when the phone number has already earned the credit', () => {
+    render(<DashboardClient {...baseProps} exchanges={[]} profile={unclaimed} bonusPhoneUsed defaultTab="wallet" />)
+    expect(screen.getByText('This phone number has already earned the welcome credit.')).toBeInTheDocument()
+    expect(screen.queryByText('Earn your first credit')).not.toBeInTheDocument()
+    expect(screen.queryByText('Post 3 books')).not.toBeInTheDocument()
+    // They can still switch to a number that hasn't earned it.
+    fireEvent.click(screen.getByRole('button', { name: 'Use a different number' }))
+    expect(screen.getByRole('button', { name: 'Send code' })).toBeInTheDocument()
+  })
+
+  it('shows no Wallet badge for a used number', () => {
+    const { rerender } = render(<DashboardClient {...baseProps} exchanges={[]} profile={unclaimed} defaultTab="listings" />)
+    const wallet = () => screen.getByRole('button', { name: /Wallet/ })
+    expect(wallet().textContent).toContain('1')
+    rerender(<DashboardClient {...baseProps} exchanges={[]} profile={unclaimed} bonusPhoneUsed defaultTab="listings" />)
+    expect(wallet().textContent).not.toContain('1')
+  })
+})
+
+describe('DashboardClient — Profile tab', () => {
+  it('links to the delete account page', () => {
+    render(<DashboardClient {...baseProps} exchanges={[]} defaultTab="account" />)
+    expect(screen.getByRole('link', { name: 'Delete account' })).toHaveAttribute('href', '/profile/delete')
+  })
+
+  it('signs out with a GET, the only method /auth/signout answers', () => {
+    render(<DashboardClient {...baseProps} exchanges={[]} defaultTab="account" />)
+    const form = screen.getByRole('button', { name: 'Sign Out' }).closest('form')!
+    expect(form.getAttribute('action')).toBe('/auth/signout')
+    expect(form.method).toBe('get')
+  })
+})

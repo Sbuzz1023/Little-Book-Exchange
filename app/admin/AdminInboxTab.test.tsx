@@ -156,3 +156,18 @@ describe('AdminInboxTab', () => {
     expect(calls).toBe(2)
   })
 })
+
+describe('AdminInboxTab — deleted member', () => {
+  it('keeps their thread visible as Deleted user, without a reply box', async () => {
+    conversationsResult.data[0].repliable = false
+    profilesResult.data[0] = { id: 'user-1', username: null, deleted_at: '2026-12-31T00:00:00.000Z' }
+    const { findByTestId, queryByPlaceholderText, container } = render(<AdminInboxTab onUnreadCountChange={vi.fn()} />)
+    const row = await findByTestId('inbox-convo-convo-unread')
+    expect(row.textContent).toContain('Deleted user')
+    expect(row.textContent).not.toContain('Announcement')
+    fireEvent.click(row)
+    await waitFor(() => expect(container.textContent).toContain('This member deleted their account.'))
+    expect(container.textContent).toContain('Need help')
+    expect(queryByPlaceholderText('Reply…')).toBeNull()
+  })
+})

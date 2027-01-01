@@ -13,6 +13,7 @@ import { hasUnreadMessage, isDisputeUnread } from '@/lib/adminUnread'
 import { computeUserBookStats } from '@/lib/userBookStats'
 import { normalizeCity } from '@/lib/normalizeCity'
 import { bucketActivity, type ActivityPeriod, type ActivityBucket } from '@/lib/activityBuckets'
+import { displayName, DELETED_USER } from '@/lib/displayName'
 import { buildRecentActivity, type RecentActivityEvent, type RecentActivityItem } from '@/lib/recentActivity'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -723,11 +724,21 @@ export default function AdminClient() {
       setUserBookStats(computeUserBookStats(listings ?? [], (conversations ?? []) as any))
       setActiveListingsCount((listings ?? []).filter(l => l.status === 'active').length)
       setListingTimestamps((listings ?? []).map(l => l.created_at).filter((t): t is string => !!t))
-      setTradeTimestamps((conversations ?? []).map(c => c.completed_at).filter((t): t is string => !!t))
+      // completed_at is also set when an exchange is declined or cancelled.
+      const trades = (conversations ?? []).filter(c => c.exchange_status === 'completed')
+      setTradeTimestamps(trades.map(c => c.completed_at).filter((t): t is string => !!t))
 
       setRecentListings((listings ?? []).filter(l => l.created_at) as any)
-      setRecentTrades((conversations ?? []).filter(c => c.completed_at) as any)
+      setRecentTrades(trades.filter(c => c.completed_at) as any)
     })
+  }, [])
+
+  // admin_list_users leaves deleted members out, but the activity feed still
+  // mentions what they posted and traded.
+  const [deletedIds, setDeletedIds] = useState<string[]>([])
+  useEffect(() => {
+    createClient().from('profiles').select('id, deleted_at').not('deleted_at', 'is', null)
+      .then(({ data }) => setDeletedIds((data ?? []).filter(p => p.deleted_at).map(p => p.id)))
   }, [])
 
   const usersWithStats = useMemo(
@@ -776,7 +787,10 @@ export default function AdminClient() {
   // knows how to phrase each type; sorting and "time ago" formatting is
   // handled generically once assembled.
   const recentActivity: RecentActivityItem[] = useMemo(() => {
-    const usernameById = Object.fromEntries(users.map(u => [u.id, u.username]))
+    const usernameById: Record<string, string> = Object.fromEntries([
+      ...deletedIds.map(id => [id, DELETED_USER]),
+      ...users.map(u => [u.id, u.username]),
+    ])
 
     const events: RecentActivityEvent[] = [
       ...users.filter(u => u.createdAt).map(u => ({
@@ -799,7 +813,7 @@ export default function AdminClient() {
     ]
 
     return buildRecentActivity(events, 8)
-  }, [users, recentListings, recentTrades, recentReports, reviews])
+  }, [deletedIds, users, recentListings, recentTrades, recentReports, reviews])
 
   // Badges the sidebar's "Email / Message" tab even before the admin ever
   // opens Inbox — same standalone-count-then-defer-to-the-tab's-own-live-count
@@ -833,9 +847,9 @@ export default function AdminClient() {
         if (!data || data.length === 0) return
 
         const profileIds = [...new Set(data.flatMap(r => [r.seller_id, r.reviewer_id]))]
-        const { data: profileRows } = await supabase.from('profiles').select('id, username').in('id', profileIds)
+        const { data: profileRows } = await supabase.from('profiles').select('id, username, deleted_at').in('id', profileIds)
         const pm: Record<string, string> = {}
-        for (const p of profileRows ?? []) pm[p.id] = (p as any).username || 'Unknown'
+        for (const p of profileRows ?? []) pm[p.id] = displayName(p as any, 'Unknown')
 
         const convoIds = [...new Set(data.map(r => r.conversation_id))]
         const { data: convoRows } = await supabase.from('conversations').select('id, listing_id').in('id', convoIds)
@@ -897,9 +911,9 @@ export default function AdminClient() {
         ...rows.map(r => r.reporter_id),
         ...(convos ?? []).flatMap(c => [c.buyer_id, c.seller_id]),
       ]))
-      const { data: profileRows } = await supabase.from('profiles').select('id, username').in('id', userIds)
+      const { data: profileRows } = await supabase.from('profiles').select('id, username, deleted_at').in('id', userIds)
       const userNames: Record<string, string> = {}
-      for (const p of profileRows ?? []) userNames[p.id] = p.username || 'Unknown'
+      for (const p of profileRows ?? []) userNames[p.id] = displayName(p, 'Unknown')
 
       if (!cancelled) {
         setEnrichedDisputes(enrichDisputes(rows as RawDispute[], (convos ?? []) as ConversationParticipants[], listingTitles, userNames))

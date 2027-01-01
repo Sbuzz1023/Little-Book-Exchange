@@ -517,3 +517,37 @@ describe('MessagesTab — scrolling', () => {
     expect(scrollIntoViewSpy).not.toHaveBeenCalled()
   })
 })
+
+describe('MessagesTab — the other member deleted their account', () => {
+  const gone: MessagesTabExchange = {
+    ...exchanges[1],
+    seller: { username: null, city: '', state: '', deleted_at: '2026-12-31T00:00:00.000Z' },
+    messages: [{ id: 'm9', body: 'See you Saturday', sender_id: 'them-2', created_at: '2026-07-02T10:00:00.000Z' }],
+  }
+  const show = () => render(
+    <MessagesTab exchanges={[gone]} userId="me" isDemo={true} selectedId="convo-2" onSelectId={vi.fn()} />
+  )
+
+  it('shows Deleted user with a neutral avatar and no rating link', () => {
+    const { container, getAllByTestId } = show()
+    expect(container.textContent).toContain('Deleted user')
+    for (const avatar of getAllByTestId('message-avatar')) {
+      expect(avatar.textContent).toBe('')
+      expect(avatar.className).toContain('is-deleted')
+    }
+    expect(container.querySelector('a[href^="/sellers/"]')).toBeNull()
+  })
+
+  it('keeps the messages but replaces the message box', () => {
+    const { container, queryByPlaceholderText } = show()
+    expect(container.textContent).toContain('See you Saturday')
+    expect(container.textContent).toContain('This member deleted their account.')
+    expect(queryByPlaceholderText('Write a message…')).toBeNull()
+  })
+
+  it('still shows the book, with the way back to it', () => {
+    const { container } = show()
+    expect(container.textContent).toContain('Sapiens')
+    expect(container.querySelector('a[href="/listings/listing-2"]')).not.toBeNull()
+  })
+})

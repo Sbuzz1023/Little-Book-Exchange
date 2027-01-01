@@ -10,6 +10,7 @@ import ShortfallNote from './ShortfallNote'
 import ScrollToPurchaseStatus from './ScrollToPurchaseStatus'
 import { startConversationAction, requestBookAction } from './actions'
 import { MOCK_LISTINGS, MOCK_USER_ID } from '@/lib/mock-data'
+import { displayName } from '@/lib/displayName'
 import { averageRating } from '@/lib/reviewAverages'
 import { StarRatingBadge } from '@/components/StarRating'
 import { getListingAvailability } from '@/lib/listingAvailability'
@@ -36,7 +37,7 @@ export default async function ListingDetailPage({ params, searchParams }: { para
   try {
     const supabase = createClient()
     const [{ data: l }, { data: { user: u } }] = await Promise.all([
-      supabase.from('listings').select('*, profiles(id, username, city)').eq('id', params.id).single(),
+      supabase.from('listings').select('*, profiles(id, username, city, deleted_at)').eq('id', params.id).single(),
       supabase.auth.getUser(),
     ])
     listing = l
@@ -64,6 +65,24 @@ export default async function ListingDetailPage({ params, searchParams }: { para
   }
 
   if (!listing) notFound()
+
+  // A deleted member's book, kept only so older message threads about it work.
+  if (listing.status === 'removed') {
+    return (
+      <div className="home-v2">
+        <div className="wrap ld-page" style={{ maxWidth: 680 }}>
+          <Link href="/listings" className="ld-back">← Back to Browse</Link>
+          <div className="ld-card">
+            <div className="ld-body">
+              <h1 className="ld-title">{listing.is_bundle ? (listing.bundle_name || listing.title) : listing.title}</h1>
+              <p className="ld-author">by {listing.author}</p>
+              <div className="ld-note muted">This book is no longer available.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   const isOwner = user?.id === listing.user_id
   const isLoggedIn = !!user || !!cookies().get('lbe_demo_user')?.value
@@ -103,7 +122,7 @@ export default async function ListingDetailPage({ params, searchParams }: { para
   const displayPhotos = listingPhotos(listing)
 
   const displayTitle = listing.is_bundle ? (listing.bundle_name || listing.title) : listing.title
-  const sellerName = listing.profiles?.username ?? 'seller'
+  const sellerName = displayName(listing.profiles, 'seller')
 
   return (
     <div className="home-v2">
@@ -158,8 +177,8 @@ export default async function ListingDetailPage({ params, searchParams }: { para
             {searchParams.requested === '1' && !isOwner && <PurchaseRequestedModal sellerName={sellerName} />}
             <div className="ld-foot" id="purchase-status">
               <div className="ld-seller">
-                <span>Listed by <strong>{listing.profiles?.username ?? 'a neighbor'}</strong></span>
-                <StarRatingBadge rating={sellerRating} sellerId={(listing.profiles as any)?.id ?? listing.user_id} />
+                <span>Listed by <strong>{displayName(listing.profiles, 'a neighbor')}</strong></span>
+                {!listing.profiles?.deleted_at && <StarRatingBadge rating={sellerRating} sellerId={(listing.profiles as any)?.id ?? listing.user_id} />}
               </div>
 
               {isOwner ? (

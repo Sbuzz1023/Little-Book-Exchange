@@ -1,6 +1,7 @@
 'use client'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import dynamic from 'next/dynamic'
+import { displayName } from '@/lib/displayName'
 import { createClient } from '@/lib/supabase/client'
 import { editLibraryLocation, deleteLibraryLocation } from '@/lib/actions/libraryLocations'
 import { resolveLocationReport } from '@/lib/actions/locationReports'
@@ -126,7 +127,7 @@ export default function LocationsAdminTab({ onPendingCountChange }: { onPendingC
 
     supabase
       .from('location_reports')
-      .select('id, location_id, reason, status, resolution, created_at, library_locations(name, type, street, city), profiles!reporter_id(username)')
+      .select('id, location_id, reason, status, resolution, created_at, library_locations(name, type, street, city), profiles!reporter_id(username, deleted_at)')
       .order('created_at', { ascending: false })
       .then(({ data }) => {
         if (!data) return
@@ -138,7 +139,7 @@ export default function LocationsAdminTab({ onPendingCountChange }: { onPendingC
           street: row.library_locations?.street ?? '',
           city: row.library_locations?.city ?? '',
           reason: row.reason,
-          reporter: row.profiles?.username || 'Unknown',
+          reporter: displayName(row.profiles, 'Unknown'),
           date: row.created_at ? row.created_at.slice(0, 10) : '',
           status: row.status,
           resolution: row.resolution,

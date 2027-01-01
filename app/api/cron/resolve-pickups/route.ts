@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceRoleClient } from '@/lib/supabase/serviceRole'
+import { purgeMemberPhotos } from '@/lib/account/purgePhotos'
 
 export async function GET(request: NextRequest) {
   const authHeader = request.headers.get('authorization')
@@ -25,5 +26,18 @@ export async function GET(request: NextRequest) {
     if (result === 'completed_auto_timeout') resolved++
   }
 
-  return NextResponse.json({ checked: candidates?.length ?? 0, resolved })
+  // Photos that couldn't be removed when a member deleted their account.
+  let photosPurged = 0
+  const { data: leftovers } = await supabase
+    .from('profiles').select('id')
+    .not('deleted_at', 'is', null).is('photos_purged_at', null).limit(20)
+  for (const row of leftovers ?? []) {
+    try {
+      if (await purgeMemberPhotos(row.id)) photosPurged++
+    } catch (err) {
+      console.error('cron: photo cleanup failed', err)
+    }
+  }
+
+  return NextResponse.json({ checked: candidates?.length ?? 0, resolved, photosPurged })
 }
