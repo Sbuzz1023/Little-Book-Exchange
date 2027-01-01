@@ -1,14 +1,15 @@
 import { createClient } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
+import { displayName } from '@/lib/displayName'
 import { averageRating } from '@/lib/reviewAverages'
 
 export default async function SellerReviewsPage({ params }: { params: { id: string } }) {
   const supabase = createClient()
 
   const { data: seller } = await supabase
-    .from('profiles').select('id, username').eq('id', params.id).single()
-  if (!seller) notFound()
+    .from('profiles').select('id, username, deleted_at').eq('id', params.id).single()
+  if (!seller || seller.deleted_at) notFound()
 
   const { data: reviewRows } = await supabase
     .from('reviews')
@@ -18,10 +19,10 @@ export default async function SellerReviewsPage({ params }: { params: { id: stri
 
   const reviewerIds = [...new Set((reviewRows ?? []).map((r: any) => r.reviewer_id))]
   const { data: reviewerRows } = reviewerIds.length > 0
-    ? await supabase.from('profiles').select('id, username').in('id', reviewerIds)
+    ? await supabase.from('profiles').select('id, username, deleted_at').in('id', reviewerIds)
     : { data: [] as any[] }
   const reviewerMap: Record<string, string> = {}
-  for (const p of reviewerRows ?? []) reviewerMap[p.id] = p.username || 'Neighbor'
+  for (const p of reviewerRows ?? []) reviewerMap[p.id] = displayName(p, 'Neighbor')
 
   const summary = averageRating((reviewRows ?? []).map((r: any) => r.rating))
 

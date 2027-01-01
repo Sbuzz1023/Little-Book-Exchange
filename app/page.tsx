@@ -54,8 +54,8 @@ async function getHomeData(): Promise<{
   try {
     const supabase = createClient()
     const [readers, posted, libraries, exchanged, requested, recent, topReaders] = await Promise.all([
-      supabase.from('profiles').select('id', { count: 'exact', head: true }),
-      supabase.from('listings').select('id', { count: 'exact', head: true }),
+      supabase.from('profiles').select('id', { count: 'exact', head: true }).is('deleted_at', null),
+      supabase.from('listings').select('id', { count: 'exact', head: true }).neq('status', 'removed'),
       supabase.from('library_locations').select('id', { count: 'exact', head: true }).eq('type', 'lfl'),
       supabase.rpc('home_completed_exchanges'),
       supabase.rpc('home_most_requested_book'),

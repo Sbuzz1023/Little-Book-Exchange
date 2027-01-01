@@ -50,6 +50,12 @@ describe('openAdminChat', () => {
     expect(insertMock).toHaveBeenCalledWith({ type: 'admin', user_id: 'user-1', repliable: true })
   })
 
+  it('refuses to open a chat with a deleted member', async () => {
+    lookupResult = { data: { deleted_at: '2026-12-31T00:00:00Z' }, error: null }
+    expect(await openAdminChat('user-1')).toEqual({ ok: false, error: 'This member deleted their account.' })
+    expect(fromMock).not.toHaveBeenCalledWith('conversations')
+  })
+
   it('returns ok:false when creation fails', async () => {
     insertResult = { data: null, error: { message: 'denied' } }
     vi.spyOn(console, 'error').mockImplementation(() => {})

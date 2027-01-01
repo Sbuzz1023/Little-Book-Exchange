@@ -134,6 +134,8 @@ export async function openAdminChat(userId: string): Promise<{ ok: boolean; conv
   if (!admin.ok) return { ok: false, error: admin.error }
 
   try {
+    const { data: member } = await supabase.from('profiles').select('deleted_at').eq('id', userId).maybeSingle()
+    if (member?.deleted_at) return { ok: false, error: 'This member deleted their account.' }
     const conversationId = await findOrCreateAdminConversation(supabase, userId, true)
     return { ok: true, conversationId }
   } catch (err) {
