@@ -2589,3 +2589,115 @@ grant select (id, username, city, state, created_at, is_admin) on profiles to an
 -- Any NEW profile column that should be publicly readable needs its own
 -- `grant select (col) on profiles to anon, authenticated`.
 -- ──────────────────────────────────────────────────────────────────────────────
+
+-- ── Migration: account deletion 1/2 — one welcome credit per phone ───────────
+-- Run this block in Supabase SQL Editor:
+-- A phone number that has earned the welcome credit can't earn it again, even
+-- after the account is deleted. Recorded when the credit is awarded (not when
+-- the account is deleted), so earning it and then switching numbers doesn't
+-- free the first number. A number that was verified but never earned the
+-- credit stays eligible.
+
+-- Random keys used only inside the database. Never readable by members.
+create table if not exists private_keys (
+  name text primary key,
+  value bytea not null
+);
+alter table private_keys enable row level security;
+revoke all on private_keys from public, anon, authenticated;
+insert into private_keys (name, value)
+values ('bonus_phone', decode(replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), 'hex'))
+on conflict (name) do nothing;
+
+-- Only a keyed hash of the number: no account, nothing that reveals it.
+create table if not exists bonus_claimed_phones (
+  phone_hash text primary key,
+  claimed_at timestamptz not null default now()
+);
+alter table bonus_claimed_phones enable row level security;
+revoke all on bonus_claimed_phones from public, anon, authenticated;
+
+-- Null when there's no number. Raises when the key is missing, so a credit is
+-- never awarded without being recorded.
+create or replace function lbe_phone_hash(p_phone text)
+returns text as $$
+declare
+  v_digits text := regexp_replace(coalesce(p_phone, ''), '\D', '', 'g');
+  v_key bytea;
+begin
+  if v_digits = '' then return null; end if;
+  if length(v_digits) = 10 then v_digits := '1' || v_digits; end if;
+  select value into v_key from private_keys where name = 'bonus_phone';
+  if v_key is null then raise exception 'bonus_phone key missing'; end if;
+  return encode(sha256(v_key || sha256(v_key || convert_to(v_digits, 'UTF8'))), 'hex');
+end;
+$$ language plpgsql stable security definer set search_path = public, pg_temp;
+revoke execute on function lbe_phone_hash(text) from public, anon, authenticated;
+
+create or replace function maybe_award_onboarding_bonus(p_user_id uuid)
+returns void as $$
+declare
+  v_profile profiles%rowtype;
+  v_books integer;
+  v_hash text;
+begin
+  -- The row lock makes concurrent trigger chains take turns, so the second
+  -- one sees onboarding_bonus_claimed already true.
+  select * into v_profile from profiles where id = p_user_id for update;
+  if not found or v_profile.onboarding_bonus_claimed then return; end if;
+  if not (v_profile.email_verified and v_profile.phone_verified) then return; end if;
+
+  select coalesce(sum(book_count), 0) into v_books from listings where user_id = p_user_id;
+  if v_books < 3 then return; end if;
+
+  -- The verified number, not profiles.phone (which the member can edit).
+  select lbe_phone_hash(u.phone) into v_hash from auth.users u where u.id = p_user_id;
+  if v_hash is null then return; end if;
+  insert into bonus_claimed_phones (phone_hash) values (v_hash) on conflict do nothing;
+  if not found then return; end if;
+
+  update profiles set credits = credits + 1, onboarding_bonus_claimed = true where id = p_user_id;
+  insert into credit_transactions (user_id, amount, reason) values (p_user_id, 1, 'onboarding_bonus');
+exception when others then
+  -- Undoes the record and the credit together, but never the caller's work
+  -- (verifying a phone, posting a book).
+  raise warning 'maybe_award_onboarding_bonus failed: %', sqlerrm;
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+revoke execute on function maybe_award_onboarding_bonus(uuid) from public, anon, authenticated;
+
+-- Also tries the award itself: switching from a used number to an unused one
+-- leaves phone_verified true throughout, so award_bonus_on_verification
+-- (which needs the flag to change) wouldn't fire.
+create or replace function sync_verification_status()
+returns trigger as $$
+begin
+  update public.profiles
+  set email_verified = (new.email_confirmed_at is not null),
+      phone_verified  = (new.phone_confirmed_at is not null)
+  where id = new.id;
+  perform maybe_award_onboarding_bonus(new.id);
+  return new;
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+
+-- For the Wallet: is the caller's own verified number already used up?
+create or replace function my_bonus_phone_used()
+returns boolean as $$
+  select exists (
+    select 1
+    from profiles p
+    join auth.users u on u.id = p.id
+    join bonus_claimed_phones b on b.phone_hash = lbe_phone_hash(u.phone)
+    where p.id = auth.uid() and p.phone_verified and not p.onboarding_bonus_claimed
+  );
+$$ language sql stable security definer set search_path = public, pg_temp;
+grant execute on function my_bonus_phone_used() to authenticated;
+
+-- Members who already have the credit: record the number they have now.
+insert into bonus_claimed_phones (phone_hash)
+select distinct lbe_phone_hash(u.phone)
+from profiles p join auth.users u on u.id = p.id
+where p.onboarding_bonus_claimed and lbe_phone_hash(u.phone) is not null
+on conflict do nothing;
+-- ──────────────────────────────────────────────────────────────────────────────
