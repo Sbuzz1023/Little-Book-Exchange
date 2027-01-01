@@ -2778,3 +2778,114 @@ begin
 end;
 $$ language plpgsql stable security definer set search_path = public, pg_temp;
 grant execute on function account_deletion_summary() to authenticated;
+
+-- Deletes a member. Server only (service role): the website and app check the
+-- member's password first (lib/account/deleteAccount.ts). All of it happens in
+-- one transaction, so an error anywhere leaves the account untouched.
+create or replace function delete_account(p_user_id uuid)
+returns text as $$
+declare
+  v_me profiles%rowtype;
+  v_conv conversations%rowtype;
+  v_title text;
+  v_selling boolean;
+begin
+  select * into v_me from profiles where id = p_user_id;
+  if not found then return 'not_found'; end if;
+  if v_me.deleted_at is not null then return 'ok'; end if;
+
+  -- Listings first, like request_book, so a buyer requesting one right now
+  -- either finishes first or finds it gone.
+  perform 1 from listings where user_id = p_user_id order by id for update;
+  perform 1 from conversations where p_user_id in (buyer_id, seller_id) order by id for update;
+  select * into v_me from profiles where id = p_user_id for update;
+  if v_me.deleted_at is not null then return 'ok'; end if;
+  if v_me.is_admin then return 'admin'; end if;
+  if exists (select 1 from disputes d join conversations c on c.id = d.conversation_id
+             where d.status = 'open' and p_user_id in (c.buyer_id, c.seller_id)) then
+    return 'open_dispute';
+  end if;
+
+  -- Other members' notifications copied from automatic messages can hold this
+  -- member's name and address. Cleared before the new ones are added below.
+  delete from notifications n using conversations c
+  where n.entity_id = c.id and n.type in ('purchase_decision', 'pickup')
+    and p_user_id in (c.buyer_id, c.seller_id);
+
+  -- Settle unfinished exchanges. Credits are only held until an exchange
+  -- completes, so cancelling is all it takes to give them back.
+  for v_conv in
+    select * from conversations
+    where p_user_id in (buyer_id, seller_id) and exchange_status in ('requested', 'confirmed')
+    order by id
+  loop
+    v_selling := v_conv.seller_id = p_user_id;
+    select title into v_title from listings where id = v_conv.listing_id;
+    if lbe_ends_completed(v_conv, p_user_id) then
+      -- complete_exchange_marks_listing_sold moves the credits.
+      update conversations set exchange_status = 'completed', completed_at = now(), completion_type = 'manual'
+      where id = v_conv.id;
+      insert into notifications (user_id, type, entity_id, title, body)
+      values (case when v_selling then v_conv.buyer_id else v_conv.seller_id end, 'pickup', v_conv.id, 'Exchange completed',
+              v_title || ' was marked picked up, and the other member has since deleted their account.');
+    else
+      update conversations set exchange_status = 'cancelled', completed_at = now() where id = v_conv.id;
+      update listings set status = case when v_selling then 'removed' else 'active' end where id = v_conv.listing_id;
+      -- Sent whatever their notification settings: they may be expecting a pickup.
+      insert into notifications (user_id, type, entity_id, title, body)
+      values (case when v_selling then v_conv.buyer_id else v_conv.seller_id end, 'purchase_decision', v_conv.id, 'Exchange cancelled',
+              case when v_selling
+                then 'The seller of ' || v_title || ' deleted their account. Your credits are available again.'
+                else 'The buyer of ' || v_title || ' deleted their account. Your book is available again.' end);
+    end if;
+  end loop;
+
+  -- Automatic messages carry their name and address. Chat they typed is never touched.
+  update messages set body = '📍 Exchange confirmed. Pickup details were removed because this member deleted their account.'
+  where sender_id = p_user_id and kind = 'confirmation';
+  update messages set body = regexp_replace(body, '^📦 .* marked this picked up!', '📦 Deleted user marked this picked up!')
+  where sender_id = p_user_id and kind = 'pickup';
+  update conversations set confirmed_address = null, confirmed_address_unit = null, confirmed_pickup = null
+  where seller_id = p_user_id;
+
+  -- Books. Deleting a listing deletes its threads, so one that somebody wrote
+  -- about is kept as 'removed' with only its title, author and stock cover.
+  delete from listings l
+  where l.user_id = p_user_id and l.status not in ('sold', 'given')
+    and not exists (select 1 from conversations c where c.listing_id = l.id);
+  update listings set
+    status = case when status in ('sold', 'given') then status else 'removed' end,
+    description = null, pickup_description = null, city = '',
+    photo_url = null, photo_url_2 = null, photo_url_3 = null
+  where user_id = p_user_id;
+  delete from saved_listings s using listings l
+  where l.id = s.listing_id and l.user_id = p_user_id and l.status = 'removed';
+
+  delete from tbr_entries where user_id = p_user_id;
+  delete from saved_listings where user_id = p_user_id;
+  delete from notifications where user_id = p_user_id;
+  delete from email_log where recipient_user_id = p_user_id or lower(recipient_email) = lower(v_me.email);
+  update conversations set repliable = false where type = 'admin' and user_id = p_user_id;
+
+  -- Re-read: completing a sale above may have added credits.
+  select * into v_me from profiles where id = p_user_id;
+  if v_me.credits > 0 then
+    insert into credit_transactions (user_id, amount, reason) values (p_user_id, -v_me.credits, 'account_deleted');
+  end if;
+  perform set_config('app.bypass_credit_guard', 'true', true);
+  update profiles set
+    username = null, email = null, phone = '', address = '', address_unit = '', city = '', state = '', zip = '',
+    pickup_description = '', contact_preference = 'email', share_address = false, share_pickup = false,
+    notify_message = false, notify_purchase_request = false, notify_purchase_decision = false,
+    notify_tbr_match = false, notify_pickup = false, marketing_opt_out = true,
+    credits = 0, email_verified = false, phone_verified = false, deleted_at = now()
+  where id = p_user_id;
+  perform set_config('app.bypass_credit_guard', 'false', true);
+
+  -- The sign-in record, and with it every session.
+  delete from auth.users where id = p_user_id;
+  return 'ok';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+revoke execute on function delete_account(uuid) from public, anon, authenticated;
+grant execute on function delete_account(uuid) to service_role;
