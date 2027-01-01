@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import ContactToggle from './ContactToggle'
+import PasswordFields from './PasswordFields'
 import AddressAutofillField from '@/components/AddressAutofillField'
 import { isValidStateCode } from '@/lib/usStates'
 import { normalizeCity } from '@/lib/normalizeCity'
@@ -14,6 +15,10 @@ export default function SignUpPage({
 }) {
   async function signUp(formData: FormData) {
     'use server'
+    // The form already blocks this; here for browsers with JavaScript off.
+    if (formData.get('password') !== formData.get('password_confirm')) {
+      redirect(`/auth/signup?error=${encodeURIComponent("Those passwords don't match. Please type them again.")}`)
+    }
     try {
       const { createClient } = await import('@/lib/supabase/server')
       const supabase = createClient()
@@ -128,15 +133,12 @@ export default function SignUpPage({
 
           {/* Preferred contact toggle */}
           <div className="pf-f-group">
-            <label className="pf-f-label">Preferred Contact{req}</label>
+            <label className="pf-f-label">Preferred Contact{req} <span className="opt">(pick one)</span></label>
             <ContactToggle />
           </div>
 
           {/* Password */}
-          <div className="pf-f-group">
-            <label className="pf-f-label">Password{req}</label>
-            <input name="password" type="password" placeholder="At least 6 characters" required minLength={6} className="pf-input" />
-          </div>
+          <PasswordFields />
 
           <button type="submit" className="pf-submit-btn">Create My Account →</button>
         </form>

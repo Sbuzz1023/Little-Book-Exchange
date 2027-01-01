@@ -357,3 +357,24 @@
 @media (prefers-reduced-motion: reduce) {
   .home-v2 *, .hnav * { transition: none !important; animation: none !important; }
 }
+
+/* ---------- Welcome notice after signing up (components/WelcomeBonusModal.tsx) ---------- */
+.home-v2.welcome-overlay {
+  position: fixed; inset: 0; z-index: 100; padding: 20px; overflow-y: auto;
+  display: flex; background: rgba(43, 38, 34, .55);
+}
+.home-v2 .welcome-card {
+  margin: auto; width: 100%; max-width: 420px; padding: 30px 30px 32px; text-align: center;
+  background: var(--surface); border-radius: 20px; box-shadow: var(--shadow);
+}
+.home-v2 .welcome-coin { width: 84px; height: auto; margin: 0 auto 12px; }
+.home-v2 .welcome-card h2 { font-size: 28px; line-height: 1.15; color: var(--pine); }
+.home-v2 .welcome-lead { margin-top: 10px; color: var(--ink-soft); }
+.home-v2 .welcome-steps { list-style: none; counter-reset: step; margin: 20px 0 24px; padding: 6px 18px; text-align: left; background: var(--ground); border-radius: 14px; }
+.home-v2 .welcome-steps li { counter-increment: step; display: flex; align-items: center; gap: 12px; padding: 10px 0; font-weight: 700; }
+.home-v2 .welcome-steps li + li { border-top: 1px solid var(--line); }
+.home-v2 .welcome-steps li::before {
+  content: counter(step); flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--sage); color: var(--pine); font-size: 13px; font-weight: 800;
+}
+.home-v2 .welcome-card .btn { width: 100%; justify-content: center; }

@@ -180,9 +180,9 @@ describe('DashboardClient — notification badges and highlighting', () => {
   it('shows each book in the Sold section as its own card', () => {
     const second = { ...pendingExchange, id: 'convo-9', listing_id: 'listing-9', exchange_status: 'confirmed' as const, listings: { title: 'Emma', author: 'Jane Austen' } }
     render(<DashboardClient {...baseProps} exchanges={[pendingExchange, second]} defaultTab="exchanges" />)
-    const sold = screen.getByRole('region', { name: 'Sold · 2' })
+    const sold = screen.getByRole('region', { name: 'Sold / Requested · 2' })
     expect(within(sold).getAllByRole('article').map(c => c.getAttribute('aria-label'))).toEqual(['Dune', 'Emma'])
-    expect(screen.getByRole('region', { name: 'Bought · 0' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Bought / Requested · 0' })).toBeInTheDocument()
   })
 
   it('shows the exchange status as a plain text label above the title, not a pill or button', () => {
@@ -258,15 +258,15 @@ describe('DashboardClient — notification badges and highlighting', () => {
     const declined = { ...pendingExchange, exchange_status: 'declined' as const }
     const { container } = render(<DashboardClient {...baseProps} exchanges={[declined]} defaultTab="exchanges" />)
     expect(container.querySelector('[data-testid="exchange-row-highlighted"]')).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Sold · 0' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Sold / Requested · 0' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'History · 1' })).toBeInTheDocument()
   })
 
   it('excludes a plain message-only conversation (no purchase request) from Sold/Bought/History — it belongs only in Messages', () => {
     const messageOnly = { ...pendingExchange, exchange_status: 'none' as const }
     const { container } = render(<DashboardClient {...baseProps} exchanges={[messageOnly]} defaultTab="exchanges" />)
-    expect(screen.getByRole('heading', { name: 'Sold · 0' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Bought · 0' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Sold / Requested · 0' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Bought / Requested · 0' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'History · 0' })).toBeInTheDocument()
   })
 
@@ -491,7 +491,7 @@ describe('DashboardClient — My Listings active/paused split', () => {
     const { container } = render(<DashboardClient {...baseProps} listings={[pendingListing]} exchanges={[exchange]} defaultTab="listings" />)
     fireEvent.click(screen.getByRole('button', { name: 'Pending — view in Exchanges' }))
     expect(container.querySelector('.dash-tab.is-active')?.textContent).toContain('Exchanges')
-    expect(screen.getByRole('heading', { name: 'Sold · 1' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Sold / Requested · 1' })).toBeInTheDocument()
   })
 
   it('keeps the active listing options on active rows alongside a pending one', () => {
@@ -906,5 +906,13 @@ describe('DashboardClient — Profile tab', () => {
     const form = screen.getByRole('button', { name: 'Sign Out' }).closest('form')!
     expect(form.getAttribute('action')).toBe('/auth/signout')
     expect(form.method).toBe('get')
+  })
+})
+
+describe('DashboardClient — Exchanges section titles', () => {
+  it('covers requests as well as agreed exchanges', () => {
+    render(<DashboardClient {...baseProps} exchanges={[]} defaultTab="exchanges" />)
+    expect(screen.getByRole('heading', { name: /^Sold \/ Requested/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /^Bought \/ Requested/ })).toBeInTheDocument()
   })
 })
