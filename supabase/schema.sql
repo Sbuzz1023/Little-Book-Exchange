@@ -2701,3 +2701,80 @@ from profiles p join auth.users u on u.id = p.id
 where p.onboarding_bonus_claimed and lbe_phone_hash(u.phone) is not null
 on conflict do nothing;
 -- ──────────────────────────────────────────────────────────────────────────────
+
+-- ── Migration: account deletion 2/2 — delete_account ─────────────────────────
+-- Run this block in Supabase SQL Editor:
+-- Exchanges, messages and reviews belong to two people, so deleting a member
+-- keeps their profiles row as an empty placeholder ("Deleted user") and
+-- deletes only the sign-in record. That needs the cascade from auth.users gone.
+-- NOTE: deleting a user from the Supabase dashboard therefore leaves their
+-- profile behind. Run  select delete_account('<user id>');  here instead, which
+-- also settles their exchanges and erases their details.
+alter table profiles drop constraint if exists profiles_id_fkey;
+
+alter table profiles add column if not exists deleted_at timestamptz;
+-- Set once the member's photos are gone from storage; the daily cron retries.
+alter table profiles add column if not exists photos_purged_at timestamptz;
+grant select (deleted_at) on profiles to anon, authenticated;
+
+-- 'cancelled': ended because one side deleted their account.
+alter table conversations drop constraint if exists conversations_exchange_status_check;
+alter table conversations add constraint conversations_exchange_status_check
+  check (exchange_status in ('none', 'requested', 'confirmed', 'completed', 'declined', 'cancelled'));
+-- 'removed': a deleted member's book, kept only so others' threads about it survive.
+alter table listings drop constraint if exists listings_status_check;
+alter table listings add constraint listings_status_check
+  check (status in ('active', 'pending', 'sold', 'given', 'paused', 'removed'));
+alter table credit_transactions drop constraint if exists credit_transactions_reason_check;
+alter table credit_transactions add constraint credit_transactions_reason_check
+  check (reason in ('purchase_spent', 'sale_earned', 'onboarding_bonus', 'admin_adjustment', 'account_deleted'));
+
+-- When a member leaves mid-exchange: has the book already changed hands? Yes if
+-- the buyer said so, or if the seller said so and it's the buyer who is leaving
+-- (otherwise a buyer could collect a book and delete their account to avoid
+-- paying). A seller's word alone can't charge a buyer who never confirmed.
+create or replace function lbe_ends_completed(p_conv conversations, p_leaver uuid)
+returns boolean as $$
+  select p_conv.exchange_status = 'confirmed'
+     and (p_conv.buyer_picked_up_at is not null
+          or (p_conv.buyer_id = p_leaver and p_conv.seller_picked_up_at is not null));
+$$ language sql immutable set search_path = public, pg_temp;
+revoke execute on function lbe_ends_completed(conversations, uuid) from public, anon, authenticated;
+
+-- What the caller's "Delete your account" page shows. Read-only.
+create or replace function account_deletion_summary()
+returns jsonb as $$
+declare
+  v_me profiles%rowtype;
+  v_dispute_title text;
+  v_disputed boolean := false;
+  v_cancelling integer;
+  v_completing integer;
+  v_books integer;
+begin
+  select * into v_me from profiles where id = auth.uid() and deleted_at is null;
+  if not found then return null; end if;
+
+  select true, l.title into v_disputed, v_dispute_title
+  from disputes d join conversations c on c.id = d.conversation_id left join listings l on l.id = c.listing_id
+  where d.status = 'open' and v_me.id in (c.buyer_id, c.seller_id)
+  order by d.created_at limit 1;
+
+  select count(*) filter (where not lbe_ends_completed(c, v_me.id)), count(*) filter (where lbe_ends_completed(c, v_me.id))
+  into v_cancelling, v_completing
+  from conversations c
+  where v_me.id in (c.buyer_id, c.seller_id) and c.exchange_status in ('requested', 'confirmed');
+
+  select count(*) into v_books from listings l
+  where l.user_id = v_me.id
+    and (l.status in ('active', 'paused', 'pending')
+         or (l.status = 'sold' and exists (select 1 from conversations c where c.listing_id = l.id
+             and c.exchange_status = 'confirmed' and not lbe_ends_completed(c, v_me.id))));
+
+  return jsonb_build_object(
+    'blocker', case when v_me.is_admin then 'admin' when v_disputed then 'open_dispute' end,
+    'dispute_title', v_dispute_title,
+    'credits', v_me.credits, 'cancelling', v_cancelling, 'completing', v_completing, 'books', v_books);
+end;
+$$ language plpgsql stable security definer set search_path = public, pg_temp;
+grant execute on function account_deletion_summary() to authenticated;
