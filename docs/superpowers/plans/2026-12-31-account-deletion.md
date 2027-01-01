@@ -455,3 +455,8 @@ it('Profile tab has a Delete account link to /profile/delete')
   - A's email can sign up again
 
 - [ ] **Step 6: If the database isn't allowed to delete the sign-in record**, nothing will have changed, because the transaction rolls back. Stop and report. The fallback in the spec is to remove that step from `delete_account`, call `auth.admin.deleteUser` straight afterwards in `deleteAccount.ts`, and have the daily cron retry failures.
+
+## Added after the final review
+
+- Live check, with two throwaway accounts: also finish one exchange before deleting, and confirm the other member still has its History, messages and ledger rows.
+- Look in `auth.audit_log_entries` for the deleted member's email. If Supabase keeps it there, delete those rows or say so in the privacy policy.

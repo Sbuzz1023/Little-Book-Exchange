@@ -2694,11 +2694,13 @@ returns boolean as $$
 $$ language sql stable security definer set search_path = public, pg_temp;
 grant execute on function my_bonus_phone_used() to authenticated;
 
--- Members who already have the credit: record the number they have now.
+-- Members who already have the credit: record the number they have now. First
+-- run only: later, someone may have switched to a number that never earned it.
 insert into bonus_claimed_phones (phone_hash)
 select distinct lbe_phone_hash(u.phone)
 from profiles p join auth.users u on u.id = p.id
 where p.onboarding_bonus_claimed and lbe_phone_hash(u.phone) is not null
+  and not exists (select 1 from bonus_claimed_phones)
 on conflict do nothing;
 -- ──────────────────────────────────────────────────────────────────────────────
 
@@ -2710,7 +2712,23 @@ on conflict do nothing;
 -- NOTE: deleting a user from the Supabase dashboard therefore leaves their
 -- profile behind. Run  select delete_account('<user id>');  here instead, which
 -- also settles their exchanges and erases their details.
-alter table profiles drop constraint if exists profiles_id_fkey;
+-- Found by what it links, not by name: if it survived under another name,
+-- deleting a member would silently erase other members' history too.
+do $$
+declare v_name text;
+begin
+  for v_name in
+    select conname from pg_constraint
+    where conrelid = 'public.profiles'::regclass and confrelid = 'auth.users'::regclass and contype = 'f'
+  loop
+    execute format('alter table public.profiles drop constraint %I', v_name);
+  end loop;
+end $$;
+
+-- Confirmations sent before messages had a `kind` were saved as 'chat', some
+-- with a phone number or address. Label them, so delete_account erases those.
+update messages set kind = 'confirmation'
+where kind = 'chat' and body ~ '^📍 Exchange confirmed![^\n]*\n👤 ';
 
 alter table profiles add column if not exists deleted_at timestamptz;
 -- Set once the member's photos are gone from storage; the daily cron retries.
@@ -2917,6 +2935,9 @@ create trigger refuse_deleted_member_trigger before insert or update or delete o
 drop trigger if exists refuse_deleted_member_trigger on messages;
 create trigger refuse_deleted_member_trigger before insert or update or delete on messages
   for each row execute procedure refuse_deleted_member();
+drop trigger if exists refuse_deleted_member_trigger on notifications;
+create trigger refuse_deleted_member_trigger before insert or update or delete on notifications
+  for each row execute procedure refuse_deleted_member();
 drop trigger if exists refuse_deleted_member_trigger on saved_listings;
 create trigger refuse_deleted_member_trigger before insert or update or delete on saved_listings
   for each row execute procedure refuse_deleted_member();
@@ -3028,4 +3049,47 @@ begin
     order by p.created_at desc;
 end;
 $$ language plpgsql stable security definer set search_path = public, pg_temp;
+
+-- As before, plus: never book a deleted member's listing, even if one was being
+-- posted at the very moment they deleted their account.
+create or replace function request_book(p_listing_id uuid)
+returns jsonb as $$
+declare
+  v_listing listings%rowtype;
+  v_balance integer;
+  v_id uuid;
+begin
+  if auth.uid() is null then return jsonb_build_object('status', 'not_allowed'); end if;
+  select * into v_listing from listings where id = p_listing_id for update;
+  if not found then return jsonb_build_object('status', 'not_available'); end if;
+  if v_listing.user_id = auth.uid() then return jsonb_build_object('status', 'own_listing'); end if;
+  if v_listing.status <> 'active' then return jsonb_build_object('status', 'not_available'); end if;
+  if exists (select 1 from profiles where id = v_listing.user_id and deleted_at is not null) then
+    return jsonb_build_object('status', 'not_available');
+  end if;
+
+  if exists (select 1 from conversations where listing_id = p_listing_id and buyer_id <> auth.uid()
+             and exchange_status in ('requested', 'confirmed')) then
+    return jsonb_build_object('status', 'not_available');
+  end if;
+
+  select credits into v_balance from profiles where id = auth.uid() for update;
+  if coalesce(v_balance, 0) - lbe_held_credits(auth.uid(), p_listing_id) < v_listing.book_count then
+    return jsonb_build_object('status', 'insufficient_credits');
+  end if;
+
+  update listings set status = 'pending' where id = p_listing_id;
+
+  insert into conversations (listing_id, buyer_id, seller_id, exchange_status)
+  values (p_listing_id, auth.uid(), v_listing.user_id, 'requested')
+  on conflict (listing_id, buyer_id) do update set exchange_status = 'requested', completed_at = null
+  returning id into v_id;
+
+  insert into messages (conversation_id, sender_id, body, kind)
+  values (v_id, auth.uid(), '🛒 I''d like to purchase this book! Please confirm when you''re ready.', 'purchase_request');
+
+  return jsonb_build_object('status', 'ok', 'id', v_id);
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+grant execute on function request_book(uuid) to authenticated;
 -- ──────────────────────────────────────────────────────────────────────────────

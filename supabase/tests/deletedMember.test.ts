@@ -43,6 +43,7 @@ describe('a deleted member whose token still works', () => {
     ['reviews', w => asUser(db, w.ghost, 'insert into reviews (conversation_id, seller_id, reviewer_id, rating) values ($1, $2, $3, 1)', [w.purchase, w.other, w.ghost]), 'select id from reviews where reviewer_id = $1', w => [w.ghost]],
     ['file_dispute', w => call(db, w.ghost, 'file_dispute($1, $2)', [w.purchase, 'x']), 'select id from disputes where reporter_id = $1', w => [w.ghost]],
     ['profile update', w => asUser(db, w.ghost, `update profiles set username = 'imback', address = 'x' where id = $1`, [w.ghost]), `select id from profiles where id = $1 and (username is not null or address <> '')`, w => [w.ghost]],
+    ['create_notification', w => call(db, w.ghost, `create_notification($1, 'purchase_decision', $2)`, [w.other, w.done]), `select id from notifications where user_id = $1 and type = 'purchase_decision'`, w => [w.other]],
     ['photo upload', w => upload(w.ghost), `select id from storage.objects where name like $1 || '/%'`, w => [w.ghost]],
   ]
   it.each(attempts)('is refused: %s', async (_name, attempt, check, params) => {
@@ -85,6 +86,13 @@ describe('everyone else', () => {
     const buyer = await createUser(db, { credits: 1 })
     expect(await call(db, buyer, 'request_book($1)', [talked])).toEqual({ status: 'not_available' })
     expect(await call(db, buyer, 'request_book($1)', [live])).toMatchObject({ status: 'ok' })
+  })
+
+  it('cannot request a deleted member’s book even if one is somehow still up', async () => {
+    const { talked } = await afterDeletion()
+    await db.query(`update listings set status = 'active' where id = $1`, [talked])
+    const buyer = await createUser(db, { credits: 1 })
+    expect(await call(db, buyer, 'request_book($1)', [talked])).toEqual({ status: 'not_available' })
   })
 
   it('can still hide the old exchange', async () => {

@@ -7,10 +7,28 @@ export type DeleteResult = 'ok' | 'wrong_password' | 'open_dispute' | 'admin' | 
 
 const DEADLOCK = '40P01'
 
+// Was the account already deleted? A double tap's second request fails its
+// password check, and a lost reply looks like a failure, yet in both cases
+// "your account was not deleted" would be wrong.
+async function alreadyDeleted(userId: string): Promise<boolean> {
+  try {
+    const { data } = await createServiceRoleClient().from('profiles').select('deleted_at').eq('id', userId).maybeSingle()
+    return !!data?.deleted_at
+  } catch {
+    return false
+  }
+}
+
 // Permanently deletes a member's account. Shared by the website's delete page
 // and the iPhone app's endpoint. `user` must come from the verified session,
 // never from anything the caller typed.
 export async function deleteAccount(user: { id: string; email?: string | null }, password: string): Promise<DeleteResult> {
+  const result = await attemptDelete(user, password)
+  if ((result === 'wrong_password' || result === 'error') && await alreadyDeleted(user.id)) return 'ok'
+  return result
+}
+
+async function attemptDelete(user: { id: string; email?: string | null }, password: string): Promise<DeleteResult> {
   if (!user.email) return 'error'
   try {
     // A throwaway client, so checking the password can't disturb the member's

@@ -6,6 +6,7 @@ const HTTP_STATUS: Record<DeleteResult, number> = { ok: 200, wrong_password: 403
 
 // The iPhone app's "Delete my account". The website uses its own server
 // action (app/profile/delete/actions.ts) with the same deleteAccount().
+// A 401 on a retry means the first try worked: the app should sign out.
 export async function POST(request: Request) {
   const auth = await userFromBearer(request)
   if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

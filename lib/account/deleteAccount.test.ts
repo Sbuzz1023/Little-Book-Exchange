@@ -6,7 +6,11 @@ vi.mock('server-only', () => ({}))
 const signIn = vi.fn()
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ auth: { signInWithPassword: signIn } }) }))
 const rpc = vi.fn()
-vi.mock('@/lib/supabase/serviceRole', () => ({ createServiceRoleClient: () => ({ rpc }) }))
+const profile = vi.fn()
+vi.mock('@/lib/supabase/serviceRole', () => ({ createServiceRoleClient: () => ({
+  rpc,
+  from: () => ({ select: () => ({ eq: () => ({ maybeSingle: profile }) }) }),
+}) }))
 const purge = vi.fn()
 vi.mock('./purgePhotos', () => ({ purgeMemberPhotos: (id: string) => purge(id) }))
 
@@ -17,6 +21,7 @@ describe('deleteAccount', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     signIn.mockReset().mockResolvedValue({ data: { user: { id: 'me-1' } }, error: null })
     rpc.mockReset().mockResolvedValue({ data: 'ok', error: null })
+    profile.mockReset().mockResolvedValue({ data: { deleted_at: null }, error: null })
     purge.mockReset().mockResolvedValue(true)
   })
 
@@ -67,6 +72,22 @@ describe('deleteAccount', () => {
     rpc.mockResolvedValue({ data: status, error: null })
     expect(await deleteAccount(me, 'pw')).toBe(status)
     expect(purge).not.toHaveBeenCalled()
+  })
+
+  it('says ok when the account turns out to be gone: a double tap, or a lost reply', async () => {
+    profile.mockResolvedValue({ data: { deleted_at: '2026-12-31T00:00:00Z' }, error: null })
+    signIn.mockResolvedValueOnce({ data: { user: null }, error: { code: 'invalid_credentials', status: 400 } })
+    expect(await deleteAccount(me, 'pw')).toBe('ok')
+    rpc.mockResolvedValueOnce({ data: null, error: { message: 'fetch failed' } })
+    expect(await deleteAccount(me, 'pw')).toBe('ok')
+    rpc.mockRejectedValueOnce(new Error('network'))
+    expect(await deleteAccount(me, 'pw')).toBe('ok')
+  })
+
+  it('never claims ok when it cannot check', async () => {
+    profile.mockRejectedValue(new Error('down'))
+    rpc.mockResolvedValue({ data: null, error: { message: 'fetch failed' } })
+    expect(await deleteAccount(me, 'pw')).toBe('error')
   })
 
   it('treats any other answer as an error', async () => {
