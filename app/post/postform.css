@@ -107,16 +107,4 @@
 .home-v2 .pf-submit-btn { display: block; width: 100%; text-align: center; background: var(--pine); color: #fff; font-weight: 800; font-size: 16px; padding: 16px; border-radius: 14px; border: none; cursor: pointer; font-family: var(--sans); }
 .home-v2 .pf-submit-btn:disabled { background: var(--line); color: var(--ink-faint); cursor: not-allowed; }
 
-/* pick-one buttons (sign up: preferred contact) */
-.home-v2 .pf-choice { display: flex; gap: 8px; }
-.home-v2 .pf-choice-opt {
-  position: relative; flex: 1; text-align: center; padding: 11px 14px; cursor: pointer;
-  font-size: 13px; font-weight: 800; color: var(--ink-soft);
-  background: var(--ground); border: 1.5px solid var(--line); border-radius: 12px;
-}
-.home-v2 .pf-choice-opt:hover { border-color: var(--pine); }
-.home-v2 .pf-choice-opt:has(input:checked) { background: var(--pine); border-color: var(--pine); color: #fff; }
-.home-v2 .pf-choice-opt:has(input:focus-visible) { outline: 2px solid var(--pine); outline-offset: 3px; }
-/* invisible but still there, so the keyboard and "please pick one" both work */
-.home-v2 .pf-choice-opt input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .home-v2 .pf-hint-error { color: var(--brick); font-weight: 700; }
