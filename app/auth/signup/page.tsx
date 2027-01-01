@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import ContactToggle from './ContactToggle'
+import PasswordFields from './PasswordFields'
 import AddressAutofillField from '@/components/AddressAutofillField'
 import { isValidStateCode } from '@/lib/usStates'
 import { normalizeCity } from '@/lib/normalizeCity'
@@ -14,6 +14,10 @@ export default function SignUpPage({
 }) {
   async function signUp(formData: FormData) {
     'use server'
+    // The form already blocks this; here for browsers with JavaScript off.
+    if (formData.get('password') !== formData.get('password_confirm')) {
+      redirect(`/auth/signup?error=${encodeURIComponent("Those passwords don't match. Please type them again.")}`)
+    }
     try {
       const { createClient } = await import('@/lib/supabase/server')
       const supabase = createClient()
@@ -27,8 +31,7 @@ export default function SignUpPage({
             username:           (formData.get('username') as string).replace(/\s+/g, ''),
             city:               normalizeCity((formData.get('city') as string) ?? ''),
             state,
-            phone:              formData.get('phone') as string,
-            contact_preference: formData.get('contact_preference') as string,
+            phone:              ((formData.get('phone') as string) || '').trim(),
             address:            (formData.get('address') as string) || '',
             address_unit:       (formData.get('address_unit') as string) || '',
             pickup_description: (formData.get('pickup_description') as string) || '',
@@ -114,29 +117,20 @@ export default function SignUpPage({
 
           {/* Phone */}
           <div className="pf-f-group">
-            <label className="pf-f-label">Phone Number{req}</label>
-            <input name="phone" type="tel" placeholder="e.g. (312) 555-0100" required className="pf-input" />
-            <p className="pf-hint">📱 Used for notifications only. We will never share your number.</p>
+            <label className="pf-f-label">Phone Number <span className="opt">(optional)</span></label>
+            <input name="phone" type="tel" placeholder="e.g. (312) 555-0100" className="pf-input" />
+            <p className="pf-hint">📱 Only needed to earn your free credit. We never share it with other members.</p>
           </div>
 
           {/* Email */}
           <div className="pf-f-group">
             <label className="pf-f-label">Email Address{req}</label>
             <input name="email" type="email" placeholder="you@email.com" required className="pf-input" />
-            <p className="pf-hint">✉️ Used for notifications only. We will never share your email.</p>
-          </div>
-
-          {/* Preferred contact toggle */}
-          <div className="pf-f-group">
-            <label className="pf-f-label">Preferred Contact{req}</label>
-            <ContactToggle />
+            <p className="pf-hint">✉️ For signing in and account emails. We never share it with other members.</p>
           </div>
 
           {/* Password */}
-          <div className="pf-f-group">
-            <label className="pf-f-label">Password{req}</label>
-            <input name="password" type="password" placeholder="At least 6 characters" required minLength={6} className="pf-input" />
-          </div>
+          <PasswordFields />
 
           <button type="submit" className="pf-submit-btn">Create My Account →</button>
         </form>

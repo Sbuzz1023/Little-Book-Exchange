@@ -738,7 +738,7 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
             <div className="dash-xsections">
               {/* Going Out */}
               <section className="dash-xsection" aria-labelledby="exsec-sold">
-                <ExchangeSectionHeader id="exsec-sold" title="Sold" count={sold.length} description="Books you're handing off to a buyer" />
+                <ExchangeSectionHeader id="exsec-sold" title="Sold / Requested" count={sold.length} description="Requests for your books, and books you're handing off" />
                 {sold.length === 0 ? (
                   <p className="dash-xempty">No active sales</p>
                 ) : (
@@ -750,7 +750,7 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
 
               {/* Coming In */}
               <section className="dash-xsection" aria-labelledby="exsec-bought">
-                <ExchangeSectionHeader id="exsec-bought" title="Bought" count={bought.length} description="Books on their way to you" />
+                <ExchangeSectionHeader id="exsec-bought" title="Bought / Requested" count={bought.length} description="Books you've requested, and books on their way to you" />
                 {bought.length === 0 ? (
                   <p className="dash-xempty">No books on the way</p>
                 ) : (

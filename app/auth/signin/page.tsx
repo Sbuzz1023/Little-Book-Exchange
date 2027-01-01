@@ -83,12 +83,7 @@ export default function SignInPage({
             />
           </div>
           <div className="pf-f-group">
-            <div className="flex items-center justify-between mb-2">
-              <label className="pf-f-label" style={{ marginBottom: 0 }}>Password</label>
-              <Link href="/auth/forgot-password" style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-faint)' }}>
-                Forgot password?
-              </Link>
-            </div>
+            <label className="pf-f-label">Password</label>
             <input
               name="password"
               type="password"
@@ -97,6 +92,10 @@ export default function SignInPage({
               autoComplete="current-password"
               className="pf-input"
             />
+            {/* After the box, so Tab goes from username straight to password. */}
+            <Link href="/auth/forgot-password" style={{ display: 'inline-block', marginTop: 8, fontSize: 12, fontWeight: 700, color: 'var(--ink-faint)' }}>
+              Forgot password?
+            </Link>
           </div>
           <button type="submit" className="pf-submit-btn">Sign In →</button>
         </form>

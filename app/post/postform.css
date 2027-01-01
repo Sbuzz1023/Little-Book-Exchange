@@ -106,3 +106,5 @@
 
 .home-v2 .pf-submit-btn { display: block; width: 100%; text-align: center; background: var(--pine); color: #fff; font-weight: 800; font-size: 16px; padding: 16px; border-radius: 14px; border: none; cursor: pointer; font-family: var(--sans); }
 .home-v2 .pf-submit-btn:disabled { background: var(--line); color: var(--ink-faint); cursor: not-allowed; }
+
+.home-v2 .pf-hint-error { color: var(--brick); font-weight: 700; }
