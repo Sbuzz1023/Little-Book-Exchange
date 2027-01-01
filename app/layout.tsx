@@ -49,7 +49,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         const { count } = await supabase
           .from('notifications').select('id', { count: 'exact', head: true })
           .eq('user_id', user.id).eq('read', false)
-        unreadCount = dashboardAlertTotal(count ?? 0, p?.onboarding_bonus_claimed)
+        // A phone number that already earned the welcome credit leaves nothing to
+        // claim, so the Wallet reminder shouldn't keep the badge lit forever.
+        const nothingToClaim = p?.onboarding_bonus_claimed
+          || (await supabase.rpc('my_bonus_phone_used')).data === true
+        unreadCount = dashboardAlertTotal(count ?? 0, nothingToClaim)
       }
     } catch {}
   }

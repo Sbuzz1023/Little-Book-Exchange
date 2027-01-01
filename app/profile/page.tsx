@@ -28,6 +28,7 @@ export default async function ProfilePage({
   let savedListings: any[] = []
   let tbrEntries: any[] = []
   let transactions: any[] = []
+  let bonusPhoneUsed = false
   let queryError: string | null = null
   let unreadCounts = { total: 0, exchanges: 0, tbr: 0, messages: 0 }
   let unreadEntityIds = { message: [] as string[], decisionOrPickup: [] as string[], tbrMatch: [] as string[] }
@@ -84,6 +85,10 @@ export default async function ProfilePage({
       ])
       profile = p
       listings = l ?? []
+      if (profile && !profile.onboarding_bonus_claimed) {
+        const { data: used } = await supabase.rpc('my_bonus_phone_used')
+        bonusPhoneUsed = used === true
+      }
 
       const { data: txRows } = await supabase
         .from('credit_transactions').select('id, amount, reason, created_at')
@@ -196,7 +201,7 @@ export default async function ProfilePage({
         // confirmed_address / confirmed_address_unit / confirmed_pickup.
         const profileIds = [...new Set(merged.flatMap((r: any) => [r.buyer_id, r.seller_id]).filter(Boolean))]
         const { data: profileRows, error: profilesErr } = await supabase
-          .from('profiles').select('id, username, city, state').in('id', profileIds)
+          .from('profiles').select('id, username, city, state, deleted_at').in('id', profileIds)
         if (profilesErr) console.error('profile page: profiles lookup failed', profilesErr)
         const pm: Record<string, any> = {}
         for (const p of profileRows ?? []) pm[p.id] = p
@@ -285,6 +290,7 @@ export default async function ProfilePage({
       resendEmailConfirmation={resendEmailConfirmation}
       sendPhoneOtp={sendPhoneOtp}
       verifyPhoneOtp={verifyPhoneOtp}
+      bonusPhoneUsed={bonusPhoneUsed}
       isDemo={demo}
       initialConversationId={searchParams.conversation ?? null}
     />

@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/client'
 import { StarRatingBadge } from '@/components/StarRating'
 import { thumbnailUrl } from '@/lib/listingPhotos'
 import { avatarInitials } from '@/lib/avatarInitials'
+import { displayName } from '@/lib/displayName'
 
 export type MessageRow = { id: string; body: string; sender_id: string; created_at: string }
 
@@ -20,8 +21,8 @@ export type MessagesTabExchange = {
   repliable?: boolean
   created_at: string
   listings?: { title: string; author: string; photo_url?: string | null; cover_url?: string | null } | null
-  buyer?: { username?: string | null; name?: string | null; city?: string | null; state?: string | null }
-  seller?: { username?: string | null; name?: string | null; city?: string | null; state?: string | null }
+  buyer?: { username?: string | null; name?: string | null; city?: string | null; state?: string | null; deleted_at?: string | null }
+  seller?: { username?: string | null; name?: string | null; city?: string | null; state?: string | null; deleted_at?: string | null }
   sellerRating?: { average: number; count: number } | null
   messages: MessageRow[]
 }
@@ -43,8 +44,12 @@ function avatarPalette(name: string) {
 }
 
 // Circle avatar matching the nav's .hnav-avatar: initials from the nav rule,
-// or the sprout logo for the Little Book Exchange Team (support threads).
-function MessageAvatar({ name, support = false, size }: { name: string; support?: boolean; size: number }) {
+// the sprout logo for the Little Book Exchange Team (support threads), or a
+// plain grey circle for a deleted member.
+function MessageAvatar({ name, support = false, deleted = false, size }: { name: string; support?: boolean; deleted?: boolean; size: number }) {
+  if (deleted) {
+    return <span className="dash-msg-avatar is-deleted" style={{ width: size, height: size }} data-testid="message-avatar" aria-hidden="true" />
+  }
   if (support) {
     return (
       <span className="dash-msg-avatar is-support" style={{ width: size, height: size }} data-testid="message-avatar">
@@ -73,8 +78,12 @@ function lastActivity(convo: MessagesTabExchange, localMessages: Record<string, 
 
 function otherNameFor(convo: MessagesTabExchange, userId: string) {
   if (convo.type === 'admin') return 'Little Book Exchange Team'
-  const other = convo.buyer_id === userId ? convo.seller : convo.buyer
-  return other?.name || other?.username || 'Neighbor'
+  return displayName(convo.buyer_id === userId ? convo.seller : convo.buyer, 'Neighbor')
+}
+
+function otherDeleted(convo: MessagesTabExchange, userId: string) {
+  if (convo.type === 'admin') return false
+  return !!(convo.buyer_id === userId ? convo.seller : convo.buyer)?.deleted_at
 }
 
 // "Seller" / "Buyer" is the other person's role relative to me; "Support"
@@ -241,7 +250,7 @@ export default function MessagesTab({
                 data-testid={isUnread ? 'conversation-row-unread' : undefined}
                 className={`dash-msg-row${isActive ? ' is-active' : isUnread ? ' is-unread' : ''}`}
               >
-                <MessageAvatar name={otherName} support={ex.type === 'admin'} size={40} />
+                <MessageAvatar name={otherName} support={ex.type === 'admin'} deleted={otherDeleted(ex, userId)} size={40} />
                 <div className="dash-msg-row-body">
                   <div className="dash-msg-row-top">
                     <p className="dash-msg-row-name">{otherName}</p>
@@ -276,7 +285,7 @@ export default function MessagesTab({
               >
                 ‹
               </button>
-              <MessageAvatar name={otherNameFor(convo, userId)} support={convo.type === 'admin'} size={44} />
+              <MessageAvatar name={otherNameFor(convo, userId)} support={convo.type === 'admin'} deleted={otherDeleted(convo, userId)} size={44} />
               <div className="dash-msg-head-info">
                 <div className="dash-msg-head-name-row">
                   <button
@@ -288,7 +297,7 @@ export default function MessagesTab({
                     <p className="dash-msg-head-name">{otherNameFor(convo, userId)}</p>
                   </button>
                   <p className="hidden md:block dash-msg-head-name">{otherNameFor(convo, userId)}</p>
-                  {convo.type !== 'admin' && convo.seller_id !== userId && <StarRatingBadge rating={convo.sellerRating ?? null} sellerId={convo.seller_id!} />}
+                  {convo.type !== 'admin' && convo.seller_id !== userId && !otherDeleted(convo, userId) && <StarRatingBadge rating={convo.sellerRating ?? null} sellerId={convo.seller_id!} />}
                 </div>
                 <p className="dash-msg-head-role" data-testid="thread-header-role">{otherRoleLine(convo, userId)}</p>
               </div>
@@ -340,7 +349,7 @@ export default function MessagesTab({
                           later bubbles keep an empty slot so they stay aligned. */}
                       {!isMine && (
                         <span className="dash-msg-line-avatar">
-                          {!sameSenderAbove && <MessageAvatar name={otherNameFor(convo, userId)} support={convo.type === 'admin'} size={28} />}
+                          {!sameSenderAbove && <MessageAvatar name={otherNameFor(convo, userId)} support={convo.type === 'admin'} deleted={otherDeleted(convo, userId)} size={28} />}
                         </span>
                       )}
                       <div className={`dash-msg-bubble${isMine ? ' is-mine' : ''}`} style={{ borderRadius: br }}>
@@ -359,6 +368,8 @@ export default function MessagesTab({
               <div className="dash-msg-readonly">
                 🔒 Announcement — replies aren't enabled
               </div>
+            ) : otherDeleted(convo, userId) ? (
+              <div className="dash-msg-readonly">This member deleted their account.</div>
             ) : (
               <form onSubmit={send} className="dash-msg-composer">
                 <input

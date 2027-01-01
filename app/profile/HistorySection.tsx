@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { StarRatingBadge, StarRatingPicker } from '@/components/StarRating'
 import { thumbnailUrl } from '@/lib/listingPhotos'
+import { displayName } from '@/lib/displayName'
 import ExchangeSectionHeader from './ExchangeSectionHeader'
 
 const COVER_GRADIENTS = [
@@ -35,8 +36,8 @@ export type HistoryExchange = {
   completed_at: string | null
   completion_type?: string | null
   listings: { title: string; author: string; photo_url?: string | null; cover_url?: string | null }
-  buyer: { username?: string | null; name?: string | null }
-  seller: { username?: string | null; name?: string | null }
+  buyer: { username?: string | null; name?: string | null; deleted_at?: string | null }
+  seller: { username?: string | null; name?: string | null; deleted_at?: string | null }
   buyer_hidden: boolean
   seller_hidden: boolean
   sellerRating: { average: number; count: number } | null
@@ -61,7 +62,7 @@ export default function HistorySection({
 
   const completed = exchanges
     .filter(e => {
-      if (e.exchange_status !== 'completed' && e.exchange_status !== 'declined') return false
+      if (!['completed', 'declined', 'cancelled'].includes(e.exchange_status)) return false
       if (e.seller_id === userId) return !e.seller_hidden
       if (e.buyer_id === userId) return !e.buyer_hidden
       return false
@@ -106,9 +107,11 @@ export default function HistorySection({
         {completed.map(ex => {
           const role = ex.seller_id === userId ? 'seller' : 'buyer'
           const other = role === 'seller' ? ex.buyer : ex.seller
-          const otherName = other?.name || other?.username || 'Neighbor'
+          const otherName = displayName(other, 'Neighbor')
           const reviewed = ex.reviewed || !!reviewedOverride[ex.id]
           const isDeclined = ex.exchange_status === 'declined'
+          const isCancelled = ex.exchange_status === 'cancelled'
+          const isCompleted = ex.exchange_status === 'completed'
           const isUnread = unreadConversationIds.includes(ex.id)
 
           return (
@@ -131,16 +134,16 @@ export default function HistorySection({
                 <p className="font-black text-[13px] truncate">{ex.listings?.title ?? 'Unknown'}</p>
                 <div className="flex items-center gap-2 flex-wrap">
                   <p className="font-semibold text-[12px]" style={{ color: '#aaa' }}>
-                    {isDeclined
+                    {isCancelled ? 'Cancelled: the other member deleted their account' : isDeclined
                       ? (role === 'seller'
                           ? <>You declined <strong style={{ color: '#555' }}>{otherName}</strong>'s request</>
                           : <>Declined by <strong style={{ color: '#555' }}>{otherName}</strong></>)
                       : <>{role === 'seller' ? 'Sold to' : 'Bought from'} <strong style={{ color: '#555' }}>{otherName}</strong></>}
                   </p>
-                  {!isDeclined && role === 'buyer' && <StarRatingBadge rating={ex.sellerRating} sellerId={ex.seller_id} />}
+                  {isCompleted && role === 'buyer' && !other?.deleted_at && <StarRatingBadge rating={ex.sellerRating} sellerId={ex.seller_id} />}
                   {/* Plain text, not a tag: on this page pills are buttons. "Bought from" /
                       "Sold to" / "Declined by" already say what happened. */}
-                  {!isDeclined && ex.completion_type === 'auto_timeout' && (
+                  {isCompleted && ex.completion_type === 'auto_timeout' && (
                     <span className="dash-xstatus-inline is-waiting">· Auto-completed</span>
                   )}
                 </div>
@@ -148,7 +151,7 @@ export default function HistorySection({
               </div>
 
 
-              {!isDeclined && role === 'buyer' && (
+              {isCompleted && role === 'buyer' && (reviewed || !other?.deleted_at) && (
                 reviewed ? (
                   <span className="font-bold text-[11px] shrink-0" style={{ color: '#aaa' }}>Rated</span>
                 ) : (

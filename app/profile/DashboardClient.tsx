@@ -8,6 +8,7 @@ import { showBonusBanner } from '@/lib/bonusBanner'
 import Image from 'next/image'
 import ProfileCard from './ProfileCard'
 import MessagesTab from './MessagesTab'
+import { displayName } from '@/lib/displayName'
 import HistorySection, { type HistoryExchange } from './HistorySection'
 import TbrAddForm from './TbrAddForm'
 import PhoneVerify from '@/components/PhoneVerify'
@@ -62,7 +63,7 @@ type Exchange = {
   buyer_id: string
   seller_id: string
   created_at: string
-  exchange_status: 'none' | 'requested' | 'confirmed' | 'completed' | 'declined'
+  exchange_status: 'none' | 'requested' | 'confirmed' | 'completed' | 'declined' | 'cancelled'
   completed_at: string | null
   buyer_hidden: boolean
   seller_hidden: boolean
@@ -93,12 +94,14 @@ type Exchange = {
     name?: string | null
     city?: string | null
     state?: string | null
+    deleted_at?: string | null
   }
   seller: {
     username?: string | null
     name?: string | null
     city?: string | null
     state?: string | null
+    deleted_at?: string | null
   }
   messages: { id: string; body: string; sender_id: string; created_at: string }[]
 }
@@ -146,6 +149,8 @@ type Props = {
   queryError?: string | null
   tbrError?: string | null
   error?: string | null
+  // Their verified phone already earned the welcome credit on another account.
+  bonusPhoneUsed?: boolean
   isDemo: boolean
   initialConversationId?: string | null
   unreadCounts: { total: number; exchanges: number; tbr: number; messages: number }
@@ -209,7 +214,7 @@ function LeafGlyph() {
   )
 }
 
-export default function DashboardClient({ profile, listings, exchanges, savedListings, tbrEntries, transactions, updateAction, updateListingStatus, markPickedUp, fileDispute, hideExchangeHistory, submitReview, confirmExchange, denyPurchase, cancelPurchase, removeSavedListing, moveSavedListingToTbr, addTbrEntry, removeTbrEntry, success, defaultTab, queryError, tbrError, error, isDemo, initialConversationId, unreadCounts, unreadEntityIds, resendEmailConfirmation, sendPhoneOtp, verifyPhoneOtp }: Props) {
+export default function DashboardClient({ profile, listings, exchanges, savedListings, tbrEntries, transactions, updateAction, updateListingStatus, markPickedUp, fileDispute, hideExchangeHistory, submitReview, confirmExchange, denyPurchase, cancelPurchase, removeSavedListing, moveSavedListingToTbr, addTbrEntry, removeTbrEntry, success, defaultTab, queryError, tbrError, error, bonusPhoneUsed = false, isDemo, initialConversationId, unreadCounts, unreadEntityIds, resendEmailConfirmation, sendPhoneOtp, verifyPhoneOtp }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>(defaultTab ?? 'listings')
   // A link to /profile?tab=… while already on the Dashboard (e.g. the nav's
   // credits pill → Wallet) keeps this component mounted, so follow the URL's
@@ -286,7 +291,7 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
     if (id === 'exchanges') return unreadCounts.exchanges
     if (id === 'tbr') return unreadCounts.tbr
     if (id === 'messages') return unreadCounts.messages
-    if (id === 'wallet') return !profile?.onboarding_bonus_claimed ? 1 : 0
+    if (id === 'wallet') return !profile?.onboarding_bonus_claimed && !bonusPhoneUsed ? 1 : 0
     return 0
   }
 
@@ -457,12 +462,12 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
         {/* ── EXCHANGES ── */}
         {activeTab === 'exchanges' && (() => {
           const userId = profile?.id ?? ''
-          const sold   = exchanges.filter(e => e.seller_id === userId && e.exchange_status !== 'completed' && e.exchange_status !== 'declined' && e.exchange_status !== 'none')
-          const bought = exchanges.filter(e => e.buyer_id  === userId && e.exchange_status !== 'completed' && e.exchange_status !== 'declined' && e.exchange_status !== 'none')
+          const sold   = exchanges.filter(e => e.seller_id === userId && (e.exchange_status === 'requested' || e.exchange_status === 'confirmed'))
+          const bought = exchanges.filter(e => e.buyer_id  === userId && (e.exchange_status === 'requested' || e.exchange_status === 'confirmed'))
 
           const ExchangeRow = ({ ex, role }: { ex: Exchange; role: 'seller' | 'buyer' }) => {
             const other     = role === 'seller' ? (ex.buyer ?? {}) : (ex.seller ?? {})
-            const otherName = (other as any).name || (other as any).username || 'Neighbor'
+            const otherName = displayName(other, 'Neighbor')
             const status    = ex.exchange_status ?? 'none'
             const location  = ex.listings?.city
               ? `${ex.listings.city}${ex.listings.state ? ', ' + ex.listings.state : ''}`
@@ -1140,7 +1145,23 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
         {activeTab === 'wallet' && (
           <div className="flex flex-col" style={{ gap: 16 }}>
 
-            {!profile?.onboarding_bonus_claimed && (() => {
+            {!profile?.onboarding_bonus_claimed && bonusPhoneUsed && (
+              <div className="dash-card dash-wallet-earn">
+                <p className="dash-wallet-label">This phone number has already earned the welcome credit.</p>
+                <div className="mt-2">
+                  <PhoneVerify
+                    phone={phoneNumber}
+                    onPhoneChange={setPhoneNumber}
+                    phoneVerified={false}
+                    sendPhoneOtp={sendPhoneOtp}
+                    verifyPhoneOtp={verifyPhoneOtp}
+                    onVerified={() => router.refresh()}
+                    startLabel="Use a different number"
+                  />
+                </div>
+              </div>
+            )}
+            {!profile?.onboarding_bonus_claimed && !bonusPhoneUsed && (() => {
               const emailDone = !!profile?.email_verified
               const phoneDone = !!profile?.phone_verified
               const booksDone = booksPosted >= 3

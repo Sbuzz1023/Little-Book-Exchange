@@ -9,9 +9,10 @@ type Props = {
   sendPhoneOtp: (formData: FormData) => Promise<{ ok: boolean; error?: string }>
   verifyPhoneOtp: (formData: FormData) => Promise<{ ok: boolean; error?: string }>
   onVerified: () => void
+  startLabel?: string
 }
 
-export default function PhoneVerify({ phone, onPhoneChange, phoneVerified, sendPhoneOtp, verifyPhoneOtp, onVerified }: Props) {
+export default function PhoneVerify({ phone, onPhoneChange, phoneVerified, sendPhoneOtp, verifyPhoneOtp, onVerified, startLabel = 'Verify Phone' }: Props) {
   const [step, setStep] = useState<'idle' | 'code_sent'>('idle')
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -26,7 +27,7 @@ export default function PhoneVerify({ phone, onPhoneChange, phoneVerified, sendP
         className="font-extrabold text-[12px]"
         style={{ background: 'none', border: 'none', color: '#059669', cursor: 'pointer', fontFamily: 'inherit', textDecoration: 'underline' }}
       >
-        Verify Phone
+        {startLabel}
       </button>
     )
   }

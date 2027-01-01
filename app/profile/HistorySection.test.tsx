@@ -192,3 +192,25 @@ describe('HistorySection — auto-completed tag and unread highlight', () => {
     expect(within(card).queryByText(/^Bought$/)).toBeNull()
   })
 })
+
+describe('HistorySection — the other member deleted their account', () => {
+  const gone = { username: null, deleted_at: '2026-12-31T00:00:00.000Z' }
+  const show = (ex: Partial<HistoryExchange>) => render(
+    <HistorySection exchanges={[{ ...baseExchange, seller: gone, ...ex }]} userId="me" hideExchangeHistory={vi.fn()} submitReview={vi.fn()} />
+  )
+
+  it('explains a cancelled exchange, with nothing to rate', () => {
+    const { container } = show({ exchange_status: 'cancelled' })
+    expect(container.textContent).toContain('The Hobbit')
+    expect(container.textContent).toContain('Cancelled: the other member deleted their account')
+    expect(container.textContent).not.toContain('Rate Seller')
+    expect(container.textContent).not.toContain('Bought from')
+  })
+
+  it('keeps a finished purchase under Deleted user, with no rating link or Rate button', () => {
+    const { container } = show({})
+    expect(container.textContent).toContain('Bought from Deleted user')
+    expect(container.textContent).not.toContain('Rate Seller')
+    expect(container.querySelector('a[href^="/sellers/"]')).toBeNull()
+  })
+})
