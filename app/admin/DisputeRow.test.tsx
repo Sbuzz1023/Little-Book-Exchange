@@ -88,7 +88,7 @@ describe('what it shows', () => {
   ])('labels a settled one and offers only the count switch', async (over, label) => {
     const { container } = show(over)
     expect(container.textContent).toContain(label)
-    expect(buttons()).toEqual(['View chat'])
+    expect(buttons()).toEqual(['View chat', 'Save fault'])
     fireEvent.click(screen.getByLabelText("Don't count this as a complaint"))
     await waitFor(() => expect(setDisputeCounts).toHaveBeenCalledWith('d1', false))
   })
@@ -157,11 +157,38 @@ describe('who was at fault', () => {
     show({ ...settled, fault: 'seller', faultNote: 'No book' }, { onChanged })
     expect(screen.getByRole('radio', { name: 'Sam (seller)' })).toBeChecked()
     expect(screen.getByLabelText('Private note')).toHaveValue('No book')
-    expect(screen.queryByRole('button', { name: 'Save fault' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Save fault' })).toBeDisabled()
     blame('Alex (buyer)')
     fireEvent.click(screen.getByRole('button', { name: 'Save fault' }))
     await waitFor(() => expect(setDisputeFault).toHaveBeenCalledWith('d1', 'buyer', 'No book'))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(screen.getByRole('status')).toHaveTextContent('Saved.')
+    blame('Both')
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('does not say Saved when saving failed, and keeps what was picked', async () => {
+    vi.mocked(setDisputeFault).mockResolvedValue({ ok: false, error: 'Nope.' })
+    show({ ...settled, fault: 'seller' })
+    blame('Both')
+    fireEvent.click(screen.getByRole('button', { name: 'Save fault' }))
+    expect(await screen.findByText('Nope.')).toBeInTheDocument()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('radio', { name: 'Both' })).toBeChecked()
+  })
+
+  it('says an open dispute saves it when settled, with no button of its own', () => {
+    const { container, unmount } = show()
+    expect(container.textContent).toContain('This is saved when you settle the dispute below.')
+    expect(screen.queryByRole('button', { name: 'Save fault' })).toBeNull()
+    unmount()
+    expect(show(settled).container.textContent).not.toContain('This is saved when')
+  })
+
+  it('needs a choice, not just a note, before it can save', () => {
+    show(settled)
+    fireEvent.change(screen.getByLabelText('Private note'), { target: { value: 'x' } })
+    expect(screen.getByRole('button', { name: 'Save fault' })).toBeDisabled()
   })
 
   it('shows an undecided old dispute with nothing chosen', () => {
