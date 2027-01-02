@@ -584,6 +584,21 @@ describe('MessagesTab — closed chats, reporting and failed sends', () => {
     expect(queryByPlaceholderText('Write a message…')).toBeNull()
   })
 
+  it('shows the dispute above the message box, or above the closed note', () => {
+    const chatting = open({ disputeBy: 'other' })
+    expect(chatting.container.querySelector('.dash-msg-note')!.textContent).toContain('A dispute has been filed on this exchange.')
+    expect(chatting.getByPlaceholderText('Write a message…')).toBeInTheDocument()
+    chatting.unmount()
+    const closed = open({ disputeBy: 'other', closedReason: 'unavailable' })
+    expect(closed.container.textContent).toMatch(/A dispute has been filed.*You can't message this member\./)
+    expect(closed.container.textContent).not.toMatch(/blocked|suspended/i)
+  })
+
+  it('does not say "You blocked this member" twice', () => {
+    const { container } = open({ disputeBy: 'you_blocked', closedReason: 'you_blocked' })
+    expect(container.textContent!.match(/You blocked this member/g)).toHaveLength(1)
+  })
+
   it('has Report and Block on a normal chat, but not on support or a deleted member', () => {
     const normal = open()
     expect(normal.getByRole('button', { name: 'Report' })).toBeInTheDocument()

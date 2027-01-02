@@ -252,6 +252,13 @@
 }
 /* Needs your attention (a request to OK, an unread update): peach with a red edge. */
 .home-v2 .dash-xcard.is-attention { background: #F4E3D5; border-color: #E9C8AC; box-shadow: inset 4px 0 0 #B5462F; }
+/* Something is wrong with this exchange: bright red, matching the chat's notes. */
+.home-v2 .dash-xcard.is-alert { border-color: #D0021B; box-shadow: inset 4px 0 0 #D0021B; }
+.home-v2 .dash-xalert {
+  margin-top: 12px; padding: 10px 14px; border: 1px solid #F3B4BC; border-radius: 10px; background: #FDECEE;
+  font-size: 13px; font-weight: 800; line-height: 1.45; color: #D0021B;
+}
+.home-v2 .dash-xalert p + p { margin-top: 6px; }
 .home-v2 .dash-xempty { padding: 18px 0 4px; font-size: 13.5px; font-weight: 700; color: #B5AFA4; }
 @media (max-width: 640px) {
   .home-v2 .dash-xsection { padding: 16px; }
@@ -276,6 +283,7 @@
 }
 .home-v2 .dash-xstatus::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .home-v2 .dash-xstatus.is-attention, .home-v2 .dash-xstatus-inline.is-attention { color: #B5462F; }
+.home-v2 .dash-xstatus.is-alert { color: #D0021B; }
 .home-v2 .dash-xstatus.is-waiting,   .home-v2 .dash-xstatus-inline.is-waiting   { color: #A0670F; }
 .home-v2 .dash-xstatus.is-ready,     .home-v2 .dash-xstatus-inline.is-ready     { color: #2F6B4F; }
 .home-v2 .dash-xstatus.is-quiet,     .home-v2 .dash-xstatus-inline.is-quiet     { color: #8A8178; }
@@ -416,11 +424,11 @@
 .home-v2 .dash-msg-head-actions { margin-left: auto; flex-shrink: 0; }
 .home-v2 .dash-msg-send-error {
   flex-shrink: 0; padding: 8px 16px; background: var(--surface); text-align: center;
-  font-size: 13px; font-weight: 800; color: var(--brick);
+  font-size: 13px; font-weight: 800; color: #D0021B;
 }
-.home-v2 .dash-msg-readonly {
-  flex-shrink: 0; padding: 14px 16px; background: var(--surface); border-top: 1px solid var(--line);
-  text-align: center; font-size: 13px; font-weight: 700; color: var(--ink-faint);
+.home-v2 .dash-msg-note, .home-v2 .dash-msg-readonly {
+  flex-shrink: 0; padding: 12px 16px; background: #FDECEE; border-top: 1px solid #F3B4BC;
+  text-align: center; font-size: 13.5px; font-weight: 800; line-height: 1.45; color: #D0021B;
 }
 .home-v2 .dash-msg-composer {
   flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 12px 16px;

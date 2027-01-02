@@ -345,11 +345,26 @@ describe('DashboardClient — dual pickup confirmation', () => {
   })
 
   it('shows a dispute-pending state instead of both buttons when there is an open dispute', () => {
-    const disputed = { ...confirmedExchange, hasOpenDispute: true }
+    const disputed = { ...confirmedExchange, hasOpenDispute: true, disputeBy: 'other' as const }
     render(<DashboardClient {...baseProps} exchanges={[disputed]} defaultTab="exchanges" />)
     expect(screen.queryByText('📦 Mark Picked Up')).not.toBeInTheDocument()
     expect(screen.queryByText('🚩 Dispute')).not.toBeInTheDocument()
-    expect(screen.getByText(/Dispute pending review/)).toBeInTheDocument()
+    expect(screen.getByTestId('exchange-status')).toHaveTextContent('Dispute under review')
+    expect(screen.getByTestId('exchange-note')).toHaveTextContent('A dispute has been filed on this exchange.')
+    expect(screen.queryByTestId('seller-pickup-reminder')).toBeNull()
+  })
+
+  it("puts the chat's closed note on the exchange card too", () => {
+    const closed = { ...confirmedExchange, hasOpenDispute: true, disputeBy: 'other' as const, closedReason: 'unavailable' as const }
+    render(<DashboardClient {...baseProps} exchanges={[closed]} defaultTab="exchanges" />)
+    const note = screen.getByTestId('exchange-note')
+    expect(note).toHaveTextContent("You can't message this member.")
+    expect(note.textContent).not.toMatch(/blocked|suspended/i)
+  })
+
+  it('shows no note on an ordinary exchange', () => {
+    render(<DashboardClient {...baseProps} exchanges={[confirmedExchange]} defaultTab="exchanges" />)
+    expect(screen.queryByTestId('exchange-note')).toBeNull()
   })
 
   it('opens the dispute popup and submits a message via fileDispute', async () => {

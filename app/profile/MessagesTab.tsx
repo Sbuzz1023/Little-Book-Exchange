@@ -1,5 +1,6 @@
 'use client'
 
+import { closedChatNote, disputeNote, type DisputeBy } from '@/lib/exchangeNotes'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -20,6 +21,7 @@ export type MessagesTabExchange = {
   cancel_reason?: CancelReason | null
   // 'unavailable' covers being blocked and the other member being suspended.
   closedReason?: 'you_blocked' | 'unavailable' | null
+  disputeBy?: DisputeBy | null
   // False when the book is hidden from this member, so its page won't open.
   bookVisible?: boolean
   id: string
@@ -406,6 +408,8 @@ export default function MessagesTab({
               })}
             </div>
 
+            {disputeNote(convo.disputeBy) && <p className="dash-msg-note">{disputeNote(convo.disputeBy)}</p>}
+
             {convo.type === 'admin' && convo.repliable === false ? (
               <div className="dash-msg-readonly">
                 🔒 Announcement — replies aren't enabled
@@ -418,12 +422,12 @@ export default function MessagesTab({
               </div>
             ) : convo.closedReason === 'you_blocked' ? (
               <div className="dash-msg-readonly">
-                You blocked this member.{' '}
+                {convo.disputeBy !== 'you_blocked' && <>{closedChatNote('you_blocked')}{' '}</>}
                 <UnblockButton memberId={otherIdFor(convo, userId)} label="Unblock" onError={setUnblockError} />
                 {unblockError && <p role="alert" className="dash-msg-send-error">{unblockError}</p>}
               </div>
             ) : convo.closedReason === 'unavailable' ? (
-              <div className="dash-msg-readonly">You can&apos;t message this member.</div>
+              <div className="dash-msg-readonly">{closedChatNote('unavailable')}</div>
             ) : (
               <>
               {sendError && <p role="alert" className="dash-msg-send-error">{sendError}</p>}
