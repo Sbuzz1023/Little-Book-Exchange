@@ -4,7 +4,7 @@ import AdminClient from './AdminClient'
 
 vi.mock('@/lib/actions/admin', () => ({ adminUpdateUserCredits: vi.fn() }))
 vi.mock('@/lib/actions/emailAdmin', () => ({ openAdminChat: vi.fn() }))
-vi.mock('@/lib/actions/adminSafety', () => ({ setSuspended: vi.fn() }))
+vi.mock('@/lib/actions/adminSafety', () => ({ getMemberHistory: vi.fn(() => Promise.resolve({ ok: true, history: { credits: [], exchanges: [] } })), setSuspended: vi.fn() }))
 vi.mock('./ReportsAdminTab', () => ({
   default: ({ reports }: { reports: { id: string; reporterName: string; reportedName: string; reportedSuspended: boolean }[] }) => (
     <div>{reports.map(r => <p key={r.id}>{r.reporterName} reported {r.reportedName} {String(r.reportedSuspended)}</p>)}</div>

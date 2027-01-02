@@ -4154,3 +4154,46 @@ $$ language sql stable security definer set search_path = public, pg_temp;
 revoke execute on function username_allowed(text) from public;
 grant execute on function username_allowed(text) to anon, authenticated;
 -- ──────────────────────────────────────────────────────────────────────────────
+
+-- ── Migration: admin chat viewing and member history ─────────────────────────
+-- Run this block in Supabase SQL Editor:
+
+-- The whole chat, read-only, and only when there's a reason to read it: a
+-- dispute on it or a report about it. Otherwise nothing comes back.
+create or replace function admin_read_chat(p_conversation_id uuid)
+returns jsonb as $$
+  select coalesce((
+    select jsonb_agg(jsonb_build_object('sender_id', m.sender_id, 'body', m.body, 'kind', m.kind, 'created_at', m.created_at)
+                     order by m.created_at, m.id)
+    from messages m where m.conversation_id = p_conversation_id), '[]'::jsonb)
+  where lbe_private.is_admin()
+    and (exists (select 1 from disputes where conversation_id = p_conversation_id)
+         or exists (select 1 from reports where kind = 'chat' and target_id = p_conversation_id));
+$$ language sql stable security definer set search_path = public, pg_temp;
+revoke execute on function admin_read_chat(uuid) from public, anon;
+grant execute on function admin_read_chat(uuid) to authenticated;
+
+-- A function rather than a wider read rule on credit_transactions, so an
+-- admin's own Wallet still shows only their own.
+create or replace function admin_member_history(p_user uuid)
+returns jsonb as $$
+  select jsonb_build_object(
+    'credits', coalesce((
+      select jsonb_agg(jsonb_build_object('id', t.id, 'amount', t.amount, 'reason', t.reason, 'created_at', t.created_at,
+                                          'title', coalesce(l.bundle_name, l.title)) order by t.created_at desc, t.id)
+      from credit_transactions t left join listings l on l.id = t.listing_id
+      where t.user_id = p_user), '[]'::jsonb),
+    'exchanges', coalesce((
+      select jsonb_agg(jsonb_build_object('id', c.id, 'status', c.exchange_status, 'at', coalesce(c.completed_at, c.created_at),
+                                          'role', case when c.buyer_id = p_user then 'buyer' else 'seller' end,
+                                          'other', case when o.deleted_at is null then o.username end,
+                                          'title', coalesce(l.bundle_name, l.title)) order by coalesce(c.completed_at, c.created_at) desc, c.id)
+      from conversations c
+      left join listings l on l.id = c.listing_id
+      left join profiles o on o.id = case when c.buyer_id = p_user then c.seller_id else c.buyer_id end
+      where c.type = 'exchange' and c.exchange_status <> 'none' and p_user in (c.buyer_id, c.seller_id)), '[]'::jsonb))
+  where lbe_private.is_admin();
+$$ language sql stable security definer set search_path = public, pg_temp;
+revoke execute on function admin_member_history(uuid) from public, anon;
+grant execute on function admin_member_history(uuid) to authenticated;
+-- ──────────────────────────────────────────────────────────────────────────────

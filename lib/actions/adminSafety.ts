@@ -59,3 +59,29 @@ export async function markReportsRead(ids: string[]): Promise<Result> {
   const { error } = await supabase.from('reports').update({ admin_read_at: new Date().toISOString() }).in('id', ids)
   return error ? { ok: false, error: error.message } : { ok: true }
 }
+
+export type ChatMessage = { sender_id: string | null; body: string; kind: string; created_at: string }
+export type MemberHistoryData = {
+  credits: { id: string; amount: number; reason: string; title: string | null; created_at: string }[]
+  exchanges: { id: string; role: 'buyer' | 'seller'; other: string | null; title: string | null; status: string; at: string }[]
+}
+
+async function read<T>(fn: string, args: Record<string, unknown>): Promise<{ data: T | null; error?: string }> {
+  const supabase = createClient()
+  const admin = await requireAdmin(supabase)
+  if (!admin.ok) return { data: null, error: admin.error }
+  const { data, error } = await supabase.rpc(fn, args)
+  if (error) console.error(`${fn} failed`, error)
+  return error || !data ? { data: null, error: 'Something went wrong. Please try again.' } : { data: data as T }
+}
+
+// Only works for a chat with a dispute or a report; the database checks.
+export async function readChat(conversationId: string): Promise<Result & { messages?: ChatMessage[] }> {
+  const { data, error } = await read<ChatMessage[]>('admin_read_chat', { p_conversation_id: conversationId })
+  return data ? { ok: true, messages: data } : { ok: false, error }
+}
+
+export async function getMemberHistory(userId: string): Promise<Result & { history?: MemberHistoryData }> {
+  const { data, error } = await read<MemberHistoryData>('admin_member_history', { p_user: userId })
+  return data ? { ok: true, history: data } : { ok: false, error }
+}

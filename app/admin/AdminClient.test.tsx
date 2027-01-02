@@ -11,7 +11,7 @@ vi.mock('@/lib/actions/admin', () => ({
   adminUpdateUserCredits: vi.fn(() => Promise.resolve({ ok: true })),
 }))
 
-vi.mock('@/lib/actions/adminSafety', () => ({ setSuspended: vi.fn(() => Promise.resolve({ ok: true })) }))
+vi.mock('@/lib/actions/adminSafety', () => ({ getMemberHistory: vi.fn(() => Promise.resolve({ ok: true, history: { credits: [], exchanges: [] } })), setSuspended: vi.fn(() => Promise.resolve({ ok: true })) }))
 vi.mock('./ReportsAdminTab', () => ({ default: () => <div data-testid="reports-tab" /> }))
 vi.mock('@/lib/actions/emailAdmin', () => ({ openAdminChat: vi.fn() }))
 

@@ -48,13 +48,13 @@ describe('settling', () => {
 
   it('leaves out Dismiss when they cannot finish, and says why', () => {
     const { container } = show({ canDismiss: false, stuckBecause: ['Alex blocked Sam', 'Sam is suspended'] })
-    expect(buttons()).toEqual(['Complete: pay the seller', "Cancel: release the buyer's credits"])
+    expect(buttons()).toEqual(['View chat', 'Complete: pay the seller', "Cancel: release the buyer's credits"])
     expect(container.textContent).toContain('Alex blocked Sam · Sam is suspended')
   })
 
   it('offers only Close and Dismiss when no credits are undecided', async () => {
     show({ exchangeStatus: 'completed' })
-    expect(buttons()).toEqual(['Close', 'Dismiss'])
+    expect(buttons()).toEqual(['View chat', 'Close', 'Dismiss'])
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(settleDispute).toHaveBeenCalledWith('d1', 'closed'))
   })
@@ -83,7 +83,7 @@ describe('what it shows', () => {
   ])('labels a settled one and offers only the count switch', async (over, label) => {
     const { container } = show(over)
     expect(container.textContent).toContain(label)
-    expect(buttons()).toEqual([])
+    expect(buttons()).toEqual(['View chat'])
     fireEvent.click(screen.getByLabelText("Doesn't count"))
     await waitFor(() => expect(setDisputeCounts).toHaveBeenCalledWith('d1', false))
   })
@@ -119,4 +119,11 @@ describe('what it shows', () => {
     expect(card.container.textContent).toContain('Filed against this user')
     expect(screen.queryByText('💬 Message seller')).toBeNull()
   })
+})
+
+it('offers the chat on open and settled disputes', () => {
+  show()
+  expect(buttons()).toContain('View chat')
+  show(settled)
+  expect(buttons().filter(b => b === 'View chat')).toHaveLength(2)
 })
