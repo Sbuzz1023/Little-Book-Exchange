@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { settleDispute, setDisputeCounts, setSuspended, closeReport, takeDownListing, markReportsRead } from './adminSafety'
+import { settleDispute, setDisputeCounts, setSuspended, closeReport, takeDownListing, markReportsRead, readChat, getMemberHistory } from './adminSafety'
 
 const requireAdmin = vi.fn()
 vi.mock('./libraryLocations', () => ({ requireAdmin: () => requireAdmin() }))
@@ -49,4 +49,24 @@ it('markReportsRead stamps only the given reports', async () => {
   expect(inMock).toHaveBeenCalledWith('id', ['r1'])
   await markReportsRead([])
   expect(update).toHaveBeenCalledTimes(1)
+})
+
+describe('reading a chat or a history', () => {
+  const reads: [string, () => Promise<any>, string, object, string][] = [
+    ['readChat', () => readChat('c'), 'admin_read_chat', { p_conversation_id: 'c' }, 'messages'],
+    ['getMemberHistory', () => getMemberHistory('u'), 'admin_member_history', { p_user: 'u' }, 'history'],
+  ]
+  it.each(reads)('%s returns what the database gives', async (_n, run, fn, args, key) => {
+    status = [] as any
+    expect(await run()).toEqual({ ok: true, [key]: [] })
+    expect(rpc).toHaveBeenCalledWith(fn, args)
+  })
+  it.each(reads)('%s treats nothing back as a failure, and refuses non-admins', async (_n, run) => {
+    status = null
+    expect((await run()).ok).toBe(false)
+    rpc.mockClear()
+    requireAdmin.mockResolvedValue({ ok: false, error: 'Not authorized.' })
+    expect(await run()).toEqual({ ok: false, error: 'Not authorized.' })
+    expect(rpc).not.toHaveBeenCalled()
+  })
 })

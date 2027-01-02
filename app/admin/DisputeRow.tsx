@@ -3,6 +3,7 @@ import { settleDispute, setDisputeCounts } from '@/lib/actions/adminSafety'
 import { DELETED_USER } from '@/lib/displayName'
 import type { DisputeOutcome, EnrichedDispute } from '@/lib/disputeEnrichment'
 import { AdminButton } from './AdminButton'
+import ChatViewer from './ChatViewer'
 import { useAdminAction } from './useAdminAction'
 
 const OUTCOME: Record<DisputeOutcome, string> = {
@@ -69,6 +70,7 @@ export default function DisputeRow({
           They can&apos;t finish this exchange: {d.stuckBecause.join(' · ')}
         </p>
       )}
+      <ChatViewer conversationId={d.conversationId} names={{ [d.buyerId ?? '']: d.buyerName, [d.sellerId ?? '']: d.sellerName }} />
       {error && <p className="font-bold text-[12px] mt-2" style={{ color: '#e11d48' }}>{error}</p>}
       {d.status !== 'open' && d.outcome !== 'dismissed' && (
         <label className="flex items-center gap-2 mt-3 font-bold text-[12px]" style={{ color: '#475569', cursor: 'pointer' }}>

@@ -10,6 +10,7 @@ import DisputesAdminTab from './DisputesAdminTab'
 import DisputeRow from './DisputeRow'
 import ReportsAdminTab from './ReportsAdminTab'
 import { reportHeadline } from './ReportRow'
+import MemberHistory from './MemberHistory'
 import SuspendButton from './SuspendButton'
 import { REPORT_REASONS, REPORT_STATUS, type AdminReport, type MemberRecord } from '@/lib/reports/types'
 import { enrichDisputes, buildDisputeTally, type EnrichedDispute, type RawDispute, type ConversationParticipants } from '@/lib/disputeEnrichment'
@@ -479,6 +480,8 @@ export function UsersTab({
                 <div className="text-[10px] font-bold text-[#94a3b8] uppercase">Reviews</div>
               </div>
             </div>
+
+            <MemberHistory key={form.id} userId={form.id} refreshOn={enrichedDisputes} />
 
             {/* Disputes */}
             <div className="mb-5">

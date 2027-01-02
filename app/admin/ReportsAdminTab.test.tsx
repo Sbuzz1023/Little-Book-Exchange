@@ -76,7 +76,7 @@ describe('the saved copy', () => {
 describe('actions', () => {
   const always = ['Suspend member', '💬 Message reporter', '💬 Message reported member', 'Close: action taken', 'Dismiss']
   it.each([
-    ['member', always], ['chat', always],
+    ['member', always], ['chat', ['View chat', ...always]],
     ['listing', ['Take down listing', ...always]], ['review', ['Delete review', ...always]],
   ] as const)('offers only what applies to a %s', (kind, expected) => {
     show([report({ kind })])

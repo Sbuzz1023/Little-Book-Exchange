@@ -5,6 +5,7 @@ import { adminDeleteReview } from '@/lib/actions/reviews'
 import { DELETED_USER } from '@/lib/displayName'
 import { REPORT_REASONS, REPORT_STATUS, type AdminReport } from '@/lib/reports/types'
 import { AdminButton } from './AdminButton'
+import ChatViewer from './ChatViewer'
 import SuspendButton from './SuspendButton'
 import { useAdminAction } from './useAdminAction'
 
@@ -68,6 +69,7 @@ export default function ReportRow({ report: r, onChanged, onOpenChat }: {
       </p>
       {r.note && <p className="font-semibold text-[13px] mt-2" style={{ color: '#444', overflowWrap: 'anywhere' }}>{r.note}</p>}
       <SavedCopy report={r} />
+      {r.kind === 'chat' && <ChatViewer conversationId={r.targetId} names={{ [r.reporterId ?? '']: r.reporterName, [r.reportedId ?? '']: r.reportedName }} />}
       {done && <p role="status" className="font-bold text-[12px] mt-2" style={{ color: '#059669' }}>{done}</p>}
       {error && <p className="font-bold text-[12px] mt-2" style={{ color: '#e11d48' }}>{error}</p>}
       <div className="flex flex-wrap gap-2 mt-3">
