@@ -3693,3 +3693,145 @@ begin
   return 'ok';
 end;
 $$ language plpgsql security definer set search_path = public, pg_temp;
+
+-- 4. Settling disputes: only the admin's choice moves or releases credits.
+create or replace function admin_settle_dispute(p_dispute_id uuid, p_outcome text)
+returns text as $$
+declare
+  v_dispute disputes%rowtype;
+  v_conv conversations%rowtype;
+  v_live boolean;
+begin
+  if not lbe_private.is_admin() then return 'not_allowed'; end if;
+  select * into v_dispute from disputes where id = p_dispute_id;
+  if not found then return 'not_found'; end if;
+  select * into v_conv from conversations where id = v_dispute.conversation_id for update;
+  select * into v_dispute from disputes where id = p_dispute_id for update;
+  if v_dispute.status <> 'open' then return 'already_settled'; end if;
+
+  -- Credits are only undecided while the exchange is confirmed.
+  v_live := v_conv.exchange_status = 'confirmed';
+  if p_outcome not in ('completed', 'cancelled', 'dismissed', 'closed')
+     or (p_outcome in ('completed', 'cancelled') and not v_live)
+     or (p_outcome = 'closed' and v_live) then
+    return 'wrong_status';
+  end if;
+  if p_outcome = 'dismissed' and v_live and not lbe_private.chat_open(v_conv.id) then return 'cannot_continue'; end if;
+
+  update disputes set status = 'resolved', outcome = p_outcome, resolved_at = now(), settled_by = auth.uid(),
+                      counts = p_outcome <> 'dismissed'
+  where id = p_dispute_id;
+
+  if p_outcome = 'completed' then
+    -- complete_exchange_marks_listing_sold moves the credits.
+    update conversations set exchange_status = 'completed', completed_at = now(), completion_type = 'manual'
+    where id = v_conv.id;
+    insert into notifications (user_id, type, entity_id, title, body)
+    select u, 'pickup', v_conv.id, 'Exchange settled', 'Our team reviewed this exchange and marked it complete.'
+    from unnest(array[v_conv.buyer_id, v_conv.seller_id]) u;
+  elsif p_outcome = 'cancelled' then
+    perform lbe_private.end_exchange(v_conv.id, 'admin', 'paused', array[v_conv.buyer_id, v_conv.seller_id]);
+  elsif p_outcome = 'dismissed' and v_live then
+    -- One old pickup mark would otherwise pay the seller at this very click.
+    if (v_conv.buyer_picked_up_at is null) <> (v_conv.seller_picked_up_at is null) then
+      update conversations set pickup_clock_at = now() where id = v_conv.id;
+    end if;
+    perform resolve_pickup(v_conv.id, null);
+  end if;
+  return 'ok';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+revoke execute on function admin_settle_dispute(uuid, text) from public, anon;
+grant execute on function admin_settle_dispute(uuid, text) to authenticated;
+
+create or replace function admin_set_dispute_counts(p_dispute_id uuid, p_counts boolean)
+returns text as $$
+declare v_status text;
+begin
+  if not lbe_private.is_admin() then return 'not_allowed'; end if;
+  select status into v_status from disputes where id = p_dispute_id for update;
+  if not found then return 'not_found'; end if;
+  if v_status = 'open' or p_counts is null then return 'wrong_status'; end if;
+  update disputes set counts = p_counts where id = p_dispute_id;
+  return 'ok';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+revoke execute on function admin_set_dispute_counts(uuid, boolean) from public, anon;
+grant execute on function admin_set_dispute_counts(uuid, boolean) to authenticated;
+
+-- Disputes are kept for good, and settled only by the function above.
+drop policy if exists "Admins can delete disputes" on disputes;
+revoke update, delete on disputes from authenticated, anon;
+grant update (admin_read_at) on disputes to authenticated;
+
+-- Same as before, but the 48 hours count from pickup_clock_at when it is set.
+create or replace function resolve_pickup(p_conversation_id uuid, p_actor_id uuid default null)
+returns text as $$
+declare
+  v_conv conversations%rowtype;
+  v_completion_type text;
+  v_book_title text;
+begin
+  select * into v_conv from conversations where id = p_conversation_id for update;
+  if not found or v_conv.exchange_status <> 'confirmed' then
+    return 'not_applicable';
+  end if;
+
+  -- Caller authorization. This is security definer and granted to authenticated,
+  -- so without this guard any signed-in user could resolve ANY conversation and
+  -- spoof the completion message by passing an arbitrary p_actor_id.
+  -- A null auth.uid() means the service-role key (the 48-hour cron job), which
+  -- must keep working. Otherwise the caller must be a participant or an admin.
+  -- Checked before the dispute check on purpose, so an unauthorized caller gets
+  -- the same generic answer and learns nothing about whether a dispute exists.
+  if auth.uid() is not null
+     and auth.uid() not in (v_conv.buyer_id, v_conv.seller_id)
+     and not exists (select 1 from profiles p where p.id = auth.uid() and p.is_admin = true)
+  then
+    return 'not_applicable';
+  end if;
+
+  if exists (select 1 from disputes where conversation_id = p_conversation_id and status = 'open') then
+    return 'blocked_dispute';
+  end if;
+
+  if v_conv.buyer_picked_up_at is not null and v_conv.seller_picked_up_at is not null then
+    v_completion_type := 'manual';
+  elsif v_conv.buyer_picked_up_at is not null or v_conv.seller_picked_up_at is not null then
+    if now() < coalesce(v_conv.pickup_clock_at, v_conv.buyer_picked_up_at, v_conv.seller_picked_up_at) + interval '48 hours' then
+      return 'waiting';
+    end if;
+    v_completion_type := 'auto_timeout';
+  else
+    return 'waiting';
+  end if;
+
+  update conversations
+  set exchange_status = 'completed', completed_at = now(), completion_type = v_completion_type
+  where id = p_conversation_id;
+
+  select title into v_book_title from listings where id = v_conv.listing_id;
+
+  if v_completion_type = 'manual' and p_actor_id is not null then
+    insert into messages (conversation_id, sender_id, body, kind)
+    values (p_conversation_id, p_actor_id, '✅ Exchange completed — thanks for confirming pickup!', 'pickup');
+  else
+    -- Reached for auto_timeout, and also for a manual completion with no live
+    -- actor (e.g. an admin resolving a dispute where both parties had already
+    -- confirmed), so the wording has to branch on the completion type.
+    insert into notifications (user_id, type, entity_id, title, body)
+    select id, 'pickup', p_conversation_id,
+      case when v_completion_type = 'manual' then 'Exchange completed' else 'Exchange auto-completed' end,
+      case when v_completion_type = 'manual'
+        then '✅ ' || coalesce(v_book_title, 'Your exchange') || ' — pickup confirmed by both of you.'
+        else '⏱️ ' || coalesce(v_book_title, 'Your exchange') || ' auto-completed after 48 hours.'
+      end
+    from profiles where id in (v_conv.buyer_id, v_conv.seller_id) and notify_pickup = true;
+  end if;
+
+  return 'completed_' || v_completion_type;
+exception when others then
+  raise warning 'resolve_pickup failed: %', sqlerrm;
+  return 'error';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
