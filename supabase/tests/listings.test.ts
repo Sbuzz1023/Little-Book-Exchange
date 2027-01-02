@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, beforeAll } from 'vitest'
 import type { PGlite } from '@electric-sql/pglite'
-import { createTestDb, createUser, seedListing, call } from './harness'
+import { createTestDb, createUser, seedListing, seedConversation, asUser, call } from './harness'
 
 let db: PGlite
 beforeAll(async () => { db = await createTestDb() }, 60_000)
@@ -198,5 +198,28 @@ describe('set_listing_status and delete_listing', () => {
     expect(await call(db, other, 'delete_listing($1)', [listing])).toBe('not_allowed')
     expect(await call(db, seller, 'delete_listing($1)', [listing])).toBe('ok')
     expect(await row(listing)).toBeUndefined()
+  })
+})
+
+describe('delete_listing keeps evidence', () => {
+  it.each(['message', 'dispute'])('turns the listing into removed when there is a %s', async (kind) => {
+    const [seller, buyer] = [await createUser(db), await createUser(db)]
+    const listing = await seedListing(db, seller)
+    const convo = await seedConversation(db, { listingId: listing, buyerId: buyer, sellerId: seller })
+    await db.query('insert into saved_listings (user_id, listing_id) values ($1, $2)', [buyer, listing])
+    if (kind === 'message') await asUser(db, buyer, `insert into messages (conversation_id, sender_id, body) values ($1, $2, 'hi')`, [convo, buyer])
+    else await call(db, buyer, `file_dispute($1, 'x')`, [convo])
+    expect(await call(db, seller, 'delete_listing($1)', [listing])).toBe('ok')
+    expect((await db.query<{ status: string }>('select status from listings where id = $1', [listing])).rows).toEqual([{ status: 'removed' }])
+    expect((await db.query('select id from conversations where id = $1', [convo])).rows).toHaveLength(1)
+    expect((await db.query('select id from saved_listings where listing_id = $1', [listing])).rows).toEqual([])
+  })
+
+  it('will not delete or edit a removed listing', async () => {
+    const seller = await createUser(db)
+    const listing = await seedListing(db, seller, { status: 'removed' })
+    const book = JSON.stringify({ title: 'Persuasion', author: 'Jane Austen', condition: 'Good', city: 'Springfield', ol_work_key: '/works/OL1W' })
+    expect(await call(db, seller, 'delete_listing($1)', [listing])).toBe('not_allowed')
+    expect(await call(db, seller, 'update_listing($1, $2::jsonb)', [listing, book])).toBe('not_allowed')
   })
 })

@@ -148,3 +148,134 @@ describe('blocking and support', () => {
     expect(await closed(b)).toEqual([])
   })
 })
+
+type Blocked = { status: string; dispute_ids: string[] }
+const doBlock = (who: string, member: string) => call<Blocked>(db, who, 'block_member($1)', [member])
+const convoRow = (id: string) => one<{ exchange_status: string; cancel_reason: string | null }>(
+  'select exchange_status, cancel_reason from conversations where id = $1', [id])
+const listingStatus = async (id: string) => (await one<{ status: string }>('select status from listings where id = $1', [id])).status
+const notes = async (who: string) => (await db.query<{ type: string; title: string; body: string }>(
+  'select type, title, body from notifications where user_id = $1', [who])).rows
+
+async function deal(status: 'requested' | 'confirmed' | 'completed') {
+  const [seller, buyer] = [await createUser(db), await createUser(db, { credits: 2 })]
+  const listing = await seedListing(db, seller, { status: status === 'requested' ? 'pending' : 'sold' })
+  const convo = await seedConversation(db, { listingId: listing, buyerId: buyer, sellerId: seller, status })
+  return { seller, buyer, listing, convo }
+}
+
+describe('block_member', () => {
+  it.each(SIDES)('cancels a requested exchange, releases the hold and relists the book: %s blocks', async (side) => {
+    const d = await deal('requested')
+    const [me, them] = side === 'seller' ? [d.seller, d.buyer] : [d.buyer, d.seller]
+    expect(await call(db, me, 'block_preview($1)', [them])).toEqual({ requested: 1, confirmed: 0 })
+    expect(await doBlock(me, them)).toEqual({ status: 'ok', dispute_ids: [] })
+    expect(await convoRow(d.convo)).toEqual({ exchange_status: 'cancelled', cancel_reason: 'member' })
+    expect(await listingStatus(d.listing)).toBe('active')
+    expect((await one<{ n: number }>('select lbe_held_credits($1, null) n', [d.buyer])).n).toBe(0)
+    expect(await notes(them)).toEqual([{
+      type: 'purchase_decision', title: 'Exchange cancelled',
+      body: side === 'seller' ? 'This exchange was cancelled. Your credits are available again.' : 'This exchange was cancelled. Your book is available again.',
+    }])
+    expect(await notes(me)).toEqual([])
+  })
+
+  it('sends the blocked member no To Be Read alert when the book is relisted', async () => {
+    const d = await deal('requested')
+    await db.query(`insert into tbr_entries (user_id, title, author, city, state) values ($1, 'Dune', '', '', '')`, [d.buyer])
+    await doBlock(d.seller, d.buyer)
+    expect((await notes(d.buyer)).filter(n => n.type === 'tbr_match')).toEqual([])
+  })
+
+  it('turns a confirmed exchange into one open dispute and holds the credits', async () => {
+    const d = await deal('confirmed')
+    const r = await doBlock(d.buyer, d.seller)
+    expect(r.dispute_ids).toHaveLength(1)
+    const { rows } = await db.query('select id, source, reporter_id, status from disputes where conversation_id = $1', [d.convo])
+    expect(rows).toEqual([{ id: r.dispute_ids[0], source: 'block', reporter_id: d.buyer, status: 'open' }])
+    expect((await convoRow(d.convo)).exchange_status).toBe('confirmed')
+    expect(await listingStatus(d.listing)).toBe('sold')
+    expect([await credits(db, d.buyer), await credits(db, d.seller)]).toEqual([2, 0])
+  })
+
+  it('keeps an existing open dispute instead of adding another', async () => {
+    const d = await deal('confirmed')
+    await call(db, d.seller, `file_dispute($1, 'No show')`, [d.convo])
+    expect(await doBlock(d.buyer, d.seller)).toEqual({ status: 'ok', dispute_ids: [] })
+    expect((await db.query('select id from disputes where conversation_id = $1', [d.convo])).rows).toHaveLength(1)
+  })
+
+  it('leaves completed exchanges alone, and the buyer can still review', async () => {
+    const d = await deal('completed')
+    await doBlock(d.seller, d.buyer)
+    expect((await convoRow(d.convo)).exchange_status).toBe('completed')
+    await asUser(db, d.buyer, 'insert into reviews (conversation_id, seller_id, reviewer_id, rating) values ($1, $2, $3, 2)', [d.convo, d.seller, d.buyer])
+  })
+
+  it('handles several exchanges in both directions in one call', async () => {
+    const d = await deal('confirmed')
+    const back = await seedListing(db, d.buyer, { status: 'pending' })
+    const reverse = await seedConversation(db, { listingId: back, buyerId: d.seller, sellerId: d.buyer, status: 'requested' })
+    const r = await doBlock(d.seller, d.buyer)
+    expect(r.dispute_ids).toHaveLength(1)
+    expect((await convoRow(reverse)).exchange_status).toBe('cancelled')
+  })
+
+  it('changes nothing on a second tap', async () => {
+    const d = await deal('confirmed')
+    await doBlock(d.seller, d.buyer)
+    expect(await doBlock(d.seller, d.buyer)).toEqual({ status: 'ok', dispute_ids: [] })
+    expect((await db.query('select id from disputes where conversation_id = $1', [d.convo])).rows).toHaveLength(1)
+  })
+
+  it('needs both members to unblock when both blocked', async () => {
+    const d = await deal('completed')
+    await doBlock(d.seller, d.buyer); await doBlock(d.buyer, d.seller)
+    await call(db, d.seller, 'unblock_member($1)', [d.buyer])
+    await expect(say(d.seller, d.convo)).rejects.toThrow(/row-level security/)
+    expect(await call(db, d.buyer, 'unblock_member($1)', [d.seller])).toBe('ok')
+    await say(d.seller, d.convo)
+  })
+
+  it('refuses blocking yourself or nobody', async () => {
+    const a = await createUser(db)
+    expect((await doBlock(a, a)).status).toBe('not_allowed')
+    expect((await doBlock(a, '00000000-0000-0000-0000-000000000000')).status).toBe('not_found')
+  })
+
+  it('shows the other member only that it is disputed, never who blocked', async () => {
+    const d = await deal('confirmed')
+    await doBlock(d.buyer, d.seller)
+    expect(await asUser(db, d.seller, 'select * from disputes')).toEqual([])
+    expect(await asUser(db, d.seller, 'select * from my_disputed_exchanges()')).toEqual([{ conversation_id: d.convo, is_open: true, settled: false }])
+    expect(await asUser(db, d.buyer, 'select source from disputes')).toHaveLength(1)
+    expect(await asUser(db, await createUser(db), 'select * from my_disputed_exchanges()')).toEqual([])
+  })
+
+  it('removes blocks when either member deletes their account', async () => {
+    const [a, b, c] = [await createUser(db), await createUser(db), await createUser(db)]
+    await doBlock(a, b); await doBlock(c, a)
+    await db.query('select delete_account($1)', [a])
+    expect((await db.query('select 1 from member_blocks where $1 in (blocker_id, blocked_id)', [a])).rows).toEqual([])
+  })
+
+  it('members cannot run the internal helpers', async () => {
+    const d = await deal('requested')
+    await expect(asUser(db, d.buyer, `select lbe_private.end_exchange($1, 'member', 'active', null)`, [d.convo])).rejects.toThrow(/permission denied/)
+  })
+})
+
+describe('requesting the same book again', () => {
+  it('starts clean after a confirmed exchange was cancelled', async () => {
+    const d = await deal('confirmed')
+    await db.query(`update conversations set buyer_picked_up_at = now(), seller_picked_up_at = now(), pickup_clock_at = now(),
+      confirmed_address = '1 Main St', confirmed_pickup_mode = 'anytime', buyer_hidden = true, seller_hidden = true where id = $1`, [d.convo])
+    await db.query(`select lbe_private.end_exchange($1, 'admin', 'active', null)`, [d.convo])
+    expect(await call(db, d.buyer, 'request_book($1)', [d.listing])).toEqual({ status: 'ok', id: d.convo })
+    expect(await one(`select exchange_status, cancel_reason, completed_at, buyer_picked_up_at, seller_picked_up_at, pickup_clock_at,
+      confirmed_address, confirmed_pickup_mode, buyer_hidden, seller_hidden from conversations where id = $1`, [d.convo])).toEqual({
+      exchange_status: 'requested', cancel_reason: null, completed_at: null, buyer_picked_up_at: null, seller_picked_up_at: null,
+      pickup_clock_at: null, confirmed_address: null, confirmed_pickup_mode: null, buyer_hidden: false, seller_hidden: false,
+    })
+  })
+})

@@ -3289,7 +3289,14 @@ begin
 
   insert into conversations (listing_id, buyer_id, seller_id, exchange_status)
   values (p_listing_id, auth.uid(), v_seller, 'requested')
-  on conflict (listing_id, buyer_id) do update set exchange_status = 'requested', completed_at = null
+  on conflict (listing_id, buyer_id) do update set
+    -- Nothing may carry over from an earlier, cancelled exchange: old pickup
+    -- marks would complete this one as soon as it was confirmed.
+    exchange_status = 'requested', completed_at = null, cancel_reason = null, completion_type = null,
+    buyer_picked_up_at = null, seller_picked_up_at = null, pickup_clock_at = null,
+    buyer_hidden = false, seller_hidden = false,
+    confirmed_address = null, confirmed_address_unit = null, confirmed_pickup = null, confirmed_pickup_mode = null,
+    confirmed_pickup_date = null, confirmed_pickup_time_start = null, confirmed_pickup_time_end = null
   returning id into v_id;
 
   insert into messages (conversation_id, sender_id, body, kind)
@@ -3441,3 +3448,248 @@ create policy "Users can upload photos to their own folder" on storage.objects
     and exists (select 1 from public.profiles p where p.id = auth.uid() and p.deleted_at is null)
     and not lbe_private.is_suspended(auth.uid())
   );
+
+-- 3. Blocking, and keeping evidence.
+-- cancel_reason is empty on exchanges cancelled by an account deletion.
+alter table conversations add column if not exists cancel_reason text
+  check (cancel_reason in ('account_deleted', 'member', 'buyer', 'admin'));
+-- When set, the 48-hour pickup wait counts from here instead of the first mark.
+alter table conversations add column if not exists pickup_clock_at timestamptz;
+
+alter table disputes add column if not exists source text not null default 'member'
+  check (source in ('member', 'block', 'suspend'));
+alter table disputes add column if not exists outcome text
+  check (outcome in ('completed', 'cancelled', 'dismissed', 'closed'));
+alter table disputes add column if not exists counts boolean not null default true;
+alter table disputes add column if not exists settled_by uuid references profiles(id);
+-- Who it is against when no member filed it (a suspension).
+alter table disputes add column if not exists against_id uuid references profiles(id);
+alter table disputes alter column reporter_id drop not null;
+
+-- Reading the whole row would tell a member who blocked them, so they only see
+-- disputes they filed. my_disputed_exchanges covers the rest.
+do $$
+declare p record;
+begin
+  for p in select policyname from pg_policies
+           where schemaname = 'public' and tablename = 'disputes' and cmd = 'SELECT'
+  loop
+    execute format('drop policy %I on public.disputes', p.policyname);
+  end loop;
+end $$;
+create policy "Members see disputes they filed" on disputes for select using (
+  reporter_id = auth.uid() or (select lbe_private.is_admin())
+);
+
+create or replace function my_disputed_exchanges()
+returns table (conversation_id uuid, is_open boolean, settled boolean) as $$
+  select c.id, bool_or(d.status = 'open'),
+         coalesce((array_agg(d.outcome order by d.created_at desc))[1] in ('completed', 'cancelled'), false)
+  from conversations c join disputes d on d.conversation_id = c.id
+  where auth.uid() in (c.buyer_id, c.seller_id)
+  group by c.id;
+$$ language sql stable security definer set search_path = public, pg_temp;
+revoke execute on function my_disputed_exchanges() from public, anon;
+grant execute on function my_disputed_exchanges() to authenticated;
+
+-- Ends an unfinished exchange. Credits are only held until completion, so
+-- cancelling is all it takes to release them. Notices are sent whatever the
+-- member's settings: they may be expecting a pickup.
+create or replace function lbe_private.end_exchange(
+  p_conversation_id uuid, p_reason text, p_listing_status text, p_notify uuid[]
+) returns void as $$
+declare
+  v_conv conversations%rowtype;
+  v_start text := case when p_reason = 'admin' then 'Our team reviewed this exchange and cancelled it.'
+                       else 'This exchange was cancelled.' end;
+begin
+  update conversations set exchange_status = 'cancelled', completed_at = now(), cancel_reason = p_reason
+  where id = p_conversation_id and exchange_status in ('requested', 'confirmed')
+  returning * into v_conv;
+  if not found then return; end if;
+  update listings set status = p_listing_status where id = v_conv.listing_id and status in ('pending', 'sold');
+  insert into notifications (user_id, type, entity_id, title, body)
+  select u, 'purchase_decision', p_conversation_id, 'Exchange cancelled',
+         v_start || case when u = v_conv.buyer_id then ' Your credits are available again.'
+                         when p_listing_status = 'paused' then ' Your book is paused in your listings. Unpause it when you''re ready.'
+                         else ' Your book is available again.' end
+  from unnest(p_notify) u;
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+revoke execute on function lbe_private.end_exchange(uuid, text, text, uuid[]) from public;
+
+create or replace function block_preview(p_member uuid)
+returns jsonb as $$
+  select jsonb_build_object(
+    'requested', count(*) filter (where exchange_status = 'requested'),
+    'confirmed', count(*) filter (where exchange_status = 'confirmed'))
+  from conversations
+  where type = 'exchange' and ((buyer_id = auth.uid() and seller_id = p_member) or (buyer_id = p_member and seller_id = auth.uid()));
+$$ language sql stable security definer set search_path = public, pg_temp;
+revoke execute on function block_preview(uuid) from public, anon;
+grant execute on function block_preview(uuid) to authenticated;
+
+create or replace function block_member(p_member uuid)
+returns jsonb as $$
+declare
+  v_me uuid := auth.uid();
+  v_conv conversations%rowtype;
+  v_id uuid;
+  v_disputes uuid[] := '{}';
+begin
+  if v_me is null or p_member is null or p_member = v_me then return jsonb_build_object('status', 'not_allowed'); end if;
+  if not exists (select 1 from profiles where id = p_member and deleted_at is null) then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+  perform lbe_private.lock_pair(v_me, p_member);
+  perform 1 from conversations
+  where (buyer_id = v_me and seller_id = p_member) or (buyer_id = p_member and seller_id = v_me)
+  order by id for update;
+
+  -- Before any book is relisted, or its To Be Read alert would reach them.
+  insert into member_blocks (blocker_id, blocked_id) values (v_me, p_member) on conflict do nothing;
+
+  for v_conv in
+    select * from conversations
+    where ((buyer_id = v_me and seller_id = p_member) or (buyer_id = p_member and seller_id = v_me))
+      and exchange_status in ('requested', 'confirmed')
+    order by id
+  loop
+    if v_conv.exchange_status = 'requested' then
+      perform lbe_private.end_exchange(v_conv.id, 'member', 'active', array[p_member]);
+    elsif not exists (select 1 from disputes where conversation_id = v_conv.id and status = 'open') then
+      insert into disputes (conversation_id, reporter_id, against_id, message, source)
+      values (v_conv.id, v_me, p_member, 'Opened automatically because one member blocked the other.', 'block')
+      returning id into v_id;
+      v_disputes := v_disputes || v_id;
+    end if;
+  end loop;
+  return jsonb_build_object('status', 'ok', 'dispute_ids', to_jsonb(v_disputes));
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+revoke execute on function block_member(uuid) from public, anon;
+grant execute on function block_member(uuid) to authenticated;
+
+create or replace function unblock_member(p_member uuid)
+returns text as $$
+begin
+  delete from member_blocks where blocker_id = auth.uid() and blocked_id = p_member;
+  return 'ok';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+revoke execute on function unblock_member(uuid) from public, anon;
+grant execute on function unblock_member(uuid) to authenticated;
+
+create or replace function remove_blocks_of_deleted_member()
+returns trigger as $$
+begin
+  delete from member_blocks where new.id in (blocker_id, blocked_id);
+  return new;
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+drop trigger if exists remove_blocks_of_deleted_member_trigger on profiles;
+create trigger remove_blocks_of_deleted_member_trigger after update of deleted_at on profiles
+  for each row when (old.deleted_at is null and new.deleted_at is not null)
+  execute procedure remove_blocks_of_deleted_member();
+
+-- Something an admin may need to look at later.
+create or replace function lbe_private.has_evidence(p_conversation_id uuid)
+returns boolean as $$
+  select exists (select 1 from messages where conversation_id = p_conversation_id and kind = 'chat')
+      or exists (select 1 from disputes where conversation_id = p_conversation_id);
+$$ language sql stable security definer set search_path = public, pg_temp;
+revoke execute on function lbe_private.has_evidence(uuid) from public;
+
+-- Same as before, but a chat with typed messages or a dispute is kept.
+create or replace function cancel_request(p_conversation_id uuid)
+returns text as $$
+declare v_conv conversations%rowtype;
+begin
+  select * into v_conv from conversations where id = p_conversation_id for update;
+  if not found or v_conv.buyer_id is distinct from auth.uid() then return 'not_allowed'; end if;
+  if v_conv.exchange_status not in ('requested', 'none') then return 'wrong_status'; end if;
+  if v_conv.exchange_status = 'requested' then
+    update listings set status = 'active'
+    where id = v_conv.listing_id and status = 'pending'
+      and not exists (select 1 from conversations o where o.listing_id = v_conv.listing_id
+                      and o.id <> p_conversation_id and o.exchange_status in ('requested', 'confirmed'));
+  end if;
+  if lbe_private.has_evidence(p_conversation_id) then
+    update conversations set exchange_status = 'cancelled', completed_at = now(), cancel_reason = 'buyer'
+    where id = p_conversation_id;
+  else
+    delete from conversations where id = p_conversation_id;
+  end if;
+  return 'ok';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+
+-- Same as before, but deleting would erase every chat and dispute about the
+-- book, so one with something worth keeping becomes 'removed' instead.
+create or replace function delete_listing(p_listing_id uuid)
+returns text as $$
+declare v_status text;
+begin
+  select status into v_status from listings where id = p_listing_id and user_id = auth.uid() for update;
+  if not found or v_status = 'removed' then return 'not_allowed'; end if;
+  if v_status = 'pending' then return 'pending_request'; end if;
+  -- conversations.listing_id cascades: deleting a sold listing would erase the exchange, messages, disputes.
+  if v_status = 'sold' then return 'sold'; end if;
+  if exists (select 1 from conversations c where c.listing_id = p_listing_id and lbe_private.has_evidence(c.id)) then
+    update listings set status = 'removed' where id = p_listing_id;
+    delete from saved_listings where listing_id = p_listing_id;
+  else
+    delete from listings where id = p_listing_id;
+  end if;
+  return 'ok';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+
+-- Same as before, but a removed listing can't be edited.
+create or replace function update_listing(p_listing_id uuid, p_listing jsonb, p_books jsonb default '[]'::jsonb)
+returns text as $$
+declare
+  v_existing listings%rowtype;
+  v_books jsonb;
+  v_check text;
+begin
+  select * into v_existing from listings where id = p_listing_id for update;
+  if not found or v_existing.user_id is distinct from auth.uid() then return 'not_allowed'; end if;
+  if v_existing.status = 'removed' then return 'not_allowed'; end if;
+  -- A buyer already requested it at its current book count (= price); once
+  -- confirmed it is 'sold' and the completion trigger still reads book_count.
+  if v_existing.status = 'pending' then return 'pending_request'; end if;
+  if v_existing.status = 'sold' then return 'sold'; end if;
+  -- Guard against malformed input: p_listing must be object, p_books must be array (or null)
+  if jsonb_typeof(p_listing) is distinct from 'object' then
+    return 'invalid_listing';
+  end if;
+  if p_books is not null and jsonb_typeof(p_books) <> 'array' then
+    return 'invalid_listing';
+  end if;
+  v_books := case when coalesce(p_listing->>'is_bundle', '') = 'true' then lbe_clean_books(p_books) else '[]'::jsonb end;
+  v_check := lbe_check_listing(p_listing, v_books);
+  if v_check <> 'ok' then return v_check; end if;
+
+  update listings set
+    title = p_listing->>'title', author = p_listing->>'author', condition = p_listing->>'condition',
+    price = nullif(p_listing->>'price', '')::numeric,
+    description = nullif(left(coalesce(p_listing->>'description', ''), 500), ''),
+    genre = nullif(p_listing->>'genre', ''), format = nullif(p_listing->>'format', ''),
+    pickup_description = nullif(p_listing->>'pickup_description', ''),
+    ol_work_key = p_listing->>'ol_work_key', cover_url = lbe_cover_or_null(p_listing->>'cover_url'),
+    isbn = nullif(p_listing->>'isbn', ''),
+    photo_url   = coalesce(nullif(p_listing->>'photo_url', ''),   v_existing.photo_url),
+    photo_url_2 = coalesce(nullif(p_listing->>'photo_url_2', ''), v_existing.photo_url_2),
+    photo_url_3 = coalesce(nullif(p_listing->>'photo_url_3', ''), v_existing.photo_url_3),
+    is_bundle = jsonb_array_length(v_books) > 0,
+    bundle_name = case when jsonb_array_length(v_books) > 0 then nullif(btrim(coalesce(p_listing->>'bundle_name', '')), '') end
+  where id = p_listing_id;
+
+  delete from listing_books where listing_id = p_listing_id;
+  insert into listing_books (listing_id, title, author, ol_work_key, cover_url, position)
+  select p_listing_id, b->>'title', b->>'author', b->>'ol_work_key', b->>'cover_url', (ord - 1)::int
+  from jsonb_array_elements(v_books) with ordinality as t(b, ord);
+  return 'ok';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
