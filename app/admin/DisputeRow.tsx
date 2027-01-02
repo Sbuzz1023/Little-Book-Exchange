@@ -46,7 +46,9 @@ export default function DisputeRow({
   // What's picked but not saved yet; null falls back to what is saved.
   const [draft, setDraft] = useState<{ fault: Fault | null; note: string } | null>(null)
   const { fault, note } = draft ?? { fault: d.fault, note: d.faultNote }
-  const edit = (change: { fault?: Fault; note?: string }) => { setError(null); setDraft({ fault, note, ...change }) }
+  const [saved, setSaved] = useState(false)
+  const changed = fault !== d.fault || note.trim() !== d.faultNote
+  const edit = (change: { fault?: Fault; note?: string }) => { setError(null); setSaved(false); setDraft({ fault, note, ...change }) }
   const credits = `${d.bookCount} credit${d.bookCount === 1 ? '' : 's'}`
   // Credits are only undecided while the exchange is confirmed.
   const live = d.exchangeStatus === 'confirmed'
@@ -84,9 +86,15 @@ export default function DisputeRow({
       <ChatViewer conversationId={d.conversationId} names={{ [d.buyerId ?? '']: d.buyerName, [d.sellerId ?? '']: d.sellerName }} />
       <FaultPicker buyerName={d.buyerName} sellerName={d.sellerName} fault={fault} note={note} disabled={busy}
         onFault={f => edit({ fault: f })} onNote={n => edit({ note: n })} />
-      {d.status !== 'open' && draft && fault && (
-        <div className="mt-2">
-          <AdminButton color="#059669" disabled={busy} onClick={() => run(() => setDisputeFault(d.id, fault, note), () => setDraft(null))}>Save fault</AdminButton>
+      {d.status === 'open' ? (
+        <p className="font-semibold text-[12px] mt-2" style={{ color: '#475569' }}>This is saved when you settle the dispute below.</p>
+      ) : (
+        <div className="flex items-center gap-3 mt-2">
+          <AdminButton color="#059669" disabled={busy || !fault || !changed}
+            onClick={() => { if (fault) run(() => setDisputeFault(d.id, fault, note), () => setSaved(true)) }}>
+            Save fault
+          </AdminButton>
+          {saved && <span role="status" className="font-bold text-[12px]" style={{ color: '#047857' }}>Saved.</span>}
         </div>
       )}
       {error && <p role="alert" className="font-bold text-[12px] mt-2" style={{ color: '#e11d48' }}>{error}</p>}
