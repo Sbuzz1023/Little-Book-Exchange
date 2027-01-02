@@ -55,8 +55,11 @@ const CACHE = join(process.cwd(), 'node_modules', '.cache', 'lbe-test-db')
 // Loading the schema takes seconds, and every test file needs its own database.
 // The loaded one is saved under a hash of everything that went into it, so any
 // change to schema.sql or the stubs makes a new one.
-export async function createTestDb(): Promise<PGlite> {
-  const schema = readFileSync(join(process.cwd(), 'supabase', 'schema.sql'), 'utf8')
+// `upTo` loads only the part of the schema before that text: the database as it
+// was before a migration.
+export async function createTestDb({ upTo }: { upTo?: string } = {}): Promise<PGlite> {
+  let schema = readFileSync(join(process.cwd(), 'supabase', 'schema.sql'), 'utf8')
+  if (upTo) schema = schema.slice(0, schema.indexOf(upTo))
   const version = readFileSync(join(process.cwd(), 'node_modules', '@electric-sql', 'pglite', 'package.json'), 'utf8')
   const snapshot = join(CACHE, `${createHash('sha256').update(version).update(SUPABASE_STUBS).update(schema).digest('hex')}.tar`)
   if (existsSync(snapshot)) {
