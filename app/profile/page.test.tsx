@@ -64,6 +64,16 @@ describe('dashboard data', () => {
     expect(byId.c2).toMatchObject({ closedReason: null, bookVisible: true, hasOpenDispute: false, settledByTeam: true })
   })
 
+  it.each([
+    ['me', 'member', 'you'],
+    ['me', 'block', 'you_blocked'],
+    ['them', 'member', 'other'], // an admin can read disputes other people filed
+  ])('knows whose dispute it is (filed by %s, %s)', async (reporter_id, source, disputeBy) => {
+    tables.disputes = [{ conversation_id: 'c1', reporter_id, source, status: 'open' }]
+    const byId = Object.fromEntries((await props()).exchanges.map((e: any) => [e.id, e.disputeBy]))
+    expect(byId).toEqual({ c1: disputeBy, c2: null })
+  })
+
   it('names the members you blocked', async () => {
     expect((await props()).blockedMembers).toEqual([{ id: 'them', name: 'tam' }])
   })

@@ -239,20 +239,25 @@ export default async function ProfilePage({
         const ratingsBySeller: Record<string, number[]> = {}
         for (const r of ratingRows ?? []) (ratingsBySeller[r.seller_id] ??= []).push(r.rating)
 
-        const [{ data: disputedRows }, { data: closedRows }] = await Promise.all([
+        const [{ data: disputedRows }, { data: closedRows }, { data: ownDisputes }] = await Promise.all([
           supabase.rpc('my_disputed_exchanges'),
           supabase.rpc('my_closed_threads'),
+          supabase.from('disputes').select('conversation_id, source').eq('reporter_id', user.id).eq('status', 'open'),
         ])
         const disputed: Record<string, { is_open: boolean; settled: boolean }> = {}
         for (const d of (disputedRows ?? []) as any[]) disputed[d.conversation_id] = d
         const closed: Record<string, 'you_blocked' | 'unavailable'> = {}
         for (const c of (closedRows ?? []) as any[]) closed[c.conversation_id] = c.reason
 
+        const filedByMe: Record<string, 'you' | 'you_blocked'> = {}
+        for (const d of (ownDisputes ?? []) as any[]) filedByMe[d.conversation_id] = d.source === 'block' ? 'you_blocked' : 'you'
+
         exchanges = merged.map((row: any) => {
           const sellerData = pm[row.seller_id] ?? { username: null, city: null, state: null }
           return {
             ...row,
             hasOpenDispute: !!disputed[row.id]?.is_open,
+            disputeBy: disputed[row.id]?.is_open ? (filedByMe[row.id] ?? 'other') : null,
             settledByTeam: !!disputed[row.id]?.settled,
             closedReason: closed[row.id] ?? null,
             bookVisible: lm[row.listing_id]?.visible !== false,

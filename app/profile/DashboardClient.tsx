@@ -1,5 +1,6 @@
 'use client'
 
+import { closedChatNote, disputeNote, type DisputeBy } from '@/lib/exchangeNotes'
 import type { CancelReason } from '@/lib/cancelledMessage'
 import BlockedMembers, { type BlockedMember } from './BlockedMembers'
 import { useState, useEffect, useRef } from 'react'
@@ -80,6 +81,7 @@ type Exchange = {
   buyer_picked_up_at?: string | null
   completion_type?: string | null
   hasOpenDispute?: boolean
+  disputeBy?: DisputeBy | null
   cancel_reason?: CancelReason | null
   pickup_clock_at?: string | null
   closedReason?: 'you_blocked' | 'unavailable' | null
@@ -488,12 +490,19 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
                 ? { tone: 'waiting', label: 'Waiting on seller' }
               : status === 'requested' && role === 'seller'
                 ? { tone: 'attention', label: 'Needs your OK' }
+              : status === 'confirmed' && ex.hasOpenDispute
+                ? { tone: 'alert', label: 'Dispute under review' }
               : status === 'confirmed'
                 ? { tone: 'ready', label: 'Ready for pickup' }
               : { tone: 'quiet', label: 'Chatting' }
 
             const isPendingSellerAction = role === 'seller' && status === 'requested'
             const isUnreadDecisionOrPickup = unreadEntityIds.decisionOrPickup.includes(ex.id)
+            // The same notes the chat shows, so nobody has to open it to find out.
+            const notes = [
+              disputeNote(ex.disputeBy),
+              ex.disputeBy === 'you_blocked' ? null : closedChatNote(ex.closedReason),
+            ].filter(Boolean)
             const highlighted = isPendingSellerAction || isUnreadDecisionOrPickup
 
             // Dual pickup confirmation state — computed once, used by both the header's
@@ -523,7 +532,7 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
               <article
                 aria-label={ex.listings?.title ?? 'Unknown'}
                 data-testid={highlighted ? 'exchange-row-highlighted' : undefined}
-                className={`dash-xcard${highlighted ? ' is-attention' : ''}`}
+                className={`dash-xcard${notes.length ? ' is-alert' : highlighted ? ' is-attention' : ''}`}
               >
                 <div className="flex gap-3 items-start">
                   {/* Book thumbnail */}
@@ -540,7 +549,7 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
                   {/* Info */}
                   <div className="flex-1 min-w-0">
                     {/* The seller gets a ready-by reminder below instead of "Ready for pickup". */}
-                    {!(role === 'seller' && status === 'confirmed') && (
+                    {!(role === 'seller' && status === 'confirmed' && !ex.hasOpenDispute) && (
                       <p data-testid="exchange-status" className={`dash-xstatus is-${statusLabel.tone}`}>
                         {statusLabel.label}
                       </p>
@@ -592,9 +601,15 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
                   </div>
                 </div>
 
+                {notes.length > 0 && (
+                  <div data-testid="exchange-note" className="dash-xalert">
+                    {notes.map(n => <p key={n}>{n}</p>)}
+                  </div>
+                )}
+
                 {/* Seller's side once confirmed: the ready-by reminder, set off by an amber
                     rule rather than a filled box (filled shapes on this page are buttons). */}
-                {role === 'seller' && status === 'confirmed' && (
+                {role === 'seller' && status === 'confirmed' && !ex.hasOpenDispute && (
                   <div className="dash-pickup-wrap">
                     <div className="dash-xdetails is-amber">
                       <p data-testid="seller-pickup-reminder" className="dash-xdetails-lead">
@@ -678,13 +693,6 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
                   )}
 
                   {/* Both roles: dual pickup confirmation, once status is confirmed */}
-                  {status === 'confirmed' && pickup.kind === 'disputed' && (
-                    <span className="font-extrabold text-[12px]"
-                      style={{ color: '#8A5A12', background: '#FBF3DA', border: '1.5px solid #EBD9A0', padding: '7px 18px', borderRadius: 999 }}>
-                      ⚠️ Dispute pending review
-                    </span>
-                  )}
-
                   {status === 'confirmed' && pickup.kind === 'waiting' && (
                     <span className="font-extrabold text-[12px]"
                       style={{ color: '#234A40', background: '#EAF1EA', border: '1.5px solid #BFDBC7', padding: '7px 18px', borderRadius: 999 }}>
