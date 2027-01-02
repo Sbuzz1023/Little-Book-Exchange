@@ -1,0 +1,52 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { settleDispute, setDisputeCounts, setSuspended, closeReport, takeDownListing, markReportsRead } from './adminSafety'
+
+const requireAdmin = vi.fn()
+vi.mock('./libraryLocations', () => ({ requireAdmin: () => requireAdmin() }))
+let status: string | null
+const rpc = vi.fn((..._: unknown[]) => Promise.resolve({ data: status, error: null }))
+const inMock = vi.fn((..._: unknown[]) => Promise.resolve({ error: null }))
+const update = vi.fn((..._: unknown[]) => ({ in: inMock }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: () => ({ rpc: (...a: unknown[]) => rpc(...a), from: () => ({ update }) }) }))
+
+beforeEach(() => { vi.clearAllMocks(); requireAdmin.mockResolvedValue({ ok: true, userId: 'a' }); status = 'ok' })
+
+const calls: [string, () => Promise<unknown>, string, object][] = [
+  ['settleDispute', () => settleDispute('d', 'completed'), 'admin_settle_dispute', { p_dispute_id: 'd', p_outcome: 'completed' }],
+  ['setDisputeCounts', () => setDisputeCounts('d', false), 'admin_set_dispute_counts', { p_dispute_id: 'd', p_counts: false }],
+  ['setSuspended', () => setSuspended('u', true, 'why'), 'admin_set_suspended', { p_user: 'u', p_suspended: true, p_reason: 'why' }],
+  ['closeReport', () => closeReport('r', 'dismissed'), 'admin_close_report', { p_report_id: 'r', p_status: 'dismissed' }],
+  ['takeDownListing', () => takeDownListing('l'), 'admin_take_down_listing', { p_listing_id: 'l' }],
+]
+it.each(calls)('%s calls its function', async (_n, run, fn, args) => {
+  expect(await run()).toEqual({ ok: true })
+  expect(rpc).toHaveBeenCalledWith(fn, args)
+})
+it.each(calls)('%s refuses non-admins', async (_n, run) => {
+  requireAdmin.mockResolvedValue({ ok: false, error: 'Not authorized.' })
+  expect(await run()).toEqual({ ok: false, error: 'Not authorized.' })
+  expect(rpc).not.toHaveBeenCalled()
+})
+describe('explains what went wrong', () => {
+  it.each([
+    ['already_settled', 'This dispute was already settled. Refresh to see the result.'],
+    ['already_closed', 'This report was already closed. Refresh to see the result.'],
+    ['cannot_continue', "They can't finish this exchange, because one of them is blocked or suspended. Choose Complete or Cancel."],
+    ['confirmed_exchange', 'This book is in a confirmed exchange. Settle that first.'],
+    ['sold', 'This book has already been exchanged.'],
+    ['is_admin', "Admins can't be suspended. Remove their admin access first."],
+    ['reason_required', 'Please give a reason.'],
+    ['wrong_status', "That isn't possible right now. Refresh and try again."],
+    [null, 'Something went wrong. Please try again.'],
+  ])('%s', async (s, error) => {
+    status = s
+    expect(await settleDispute('d', 'completed')).toEqual({ ok: false, error })
+  })
+})
+it('markReportsRead stamps only the given reports', async () => {
+  expect(await markReportsRead(['r1'])).toEqual({ ok: true })
+  expect(update).toHaveBeenCalledWith({ admin_read_at: expect.any(String) })
+  expect(inMock).toHaveBeenCalledWith('id', ['r1'])
+  await markReportsRead([])
+  expect(update).toHaveBeenCalledTimes(1)
+})

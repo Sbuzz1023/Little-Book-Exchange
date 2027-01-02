@@ -134,7 +134,7 @@ export default function HistorySection({
               <div className="flex-1 min-w-0">
                 {isCancelled && <p className="dash-xstatus is-cancelled">Cancelled</p>}
                 <p className="font-black text-[13px] truncate">{ex.listings?.title ?? 'Unknown'}</p>
-                {isCancelled ? <p className="dash-hcard-note">{cancelledMessage(role)}</p> : (
+                {isCancelled ? <p className="dash-hcard-note">{cancelledMessage(role, ex.cancel_reason ?? null)}</p> : (
                 <div className="flex items-center gap-2 flex-wrap">
                   <p className="font-semibold text-[12px]" style={{ color: '#aaa' }}>
                     {isDeclined

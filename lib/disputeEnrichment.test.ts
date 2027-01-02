@@ -105,3 +105,28 @@ describe('buildDisputeTally', () => {
     expect(tally['ghost-user']).toEqual({ filed: 1, against: 0 })
   })
 })
+
+describe('settling details', () => {
+  const raw = (over: Partial<RawDispute> = {}): RawDispute => ({
+    id: 'd', conversation_id: 'c', reporter_id: 'b', message: 'm', status: 'open', created_at: '', resolved_at: null, ...over,
+  })
+  const convo: ConversationParticipants = { id: 'c', listing_id: 'l', buyer_id: 'b', seller_id: 's', exchange_status: 'confirmed', buyer_picked_up_at: 'T', seller_picked_up_at: null }
+  const names = { b: 'Bea', s: 'Sol' }
+  const enrich = (d: RawDispute, c = convo, extra = {}) => enrichDisputes([d], [c], { l: 'Dune' }, names, { bookCounts: { l: 3 }, ...extra })[0]
+
+  it('carries what the admin needs to decide', () => {
+    expect(enrich(raw({ source: 'block' }))).toMatchObject({
+      source: 'block', outcome: null, counts: true, exchangeStatus: 'confirmed', bookCount: 3,
+      buyerName: 'Bea', sellerName: 'Sol', buyerPickedUpAt: 'T', sellerPickedUpAt: null, canDismiss: true,
+    })
+  })
+  it('names the suspended member when nobody filed it', () => {
+    const d = enrich(raw({ source: 'suspend', reporter_id: null, against_id: 's' }))
+    expect(d).toMatchObject({ reporterId: null, otherPartyId: 's', otherPartyName: 'Sol' })
+  })
+  it('cannot be dismissed while the two cannot finish the exchange', () => {
+    expect(enrich(raw(), convo, { blocks: [{ blocker_id: 's', blocked_id: 'b' }] }).canDismiss).toBe(false)
+    expect(enrich(raw(), convo, { suspendedIds: ['b'] }).canDismiss).toBe(false)
+    expect(enrich(raw(), { ...convo, exchange_status: 'completed' }, { suspendedIds: ['b'] }).canDismiss).toBe(true)
+  })
+})

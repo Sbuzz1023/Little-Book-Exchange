@@ -373,7 +373,7 @@ export default function MessagesTab({
             ) : otherDeleted(convo, userId) ? (
               <div className="dash-msg-readonly">
                 {convo.exchange_status === 'cancelled'
-                  ? cancelledMessage(convo.seller_id === userId ? 'seller' : 'buyer')
+                  ? cancelledMessage(convo.seller_id === userId ? 'seller' : 'buyer', null)
                   : 'This member deleted their account.'}
               </div>
             ) : (

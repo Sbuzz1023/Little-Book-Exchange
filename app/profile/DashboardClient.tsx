@@ -1,5 +1,6 @@
 'use client'
 
+import type { CancelReason } from '@/lib/cancelledMessage'
 import { useState, useEffect, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { isDashboardTab } from '@/lib/dashboardTab'
@@ -78,6 +79,8 @@ type Exchange = {
   buyer_picked_up_at?: string | null
   completion_type?: string | null
   hasOpenDispute?: boolean
+  cancel_reason?: CancelReason | null
+  pickup_clock_at?: string | null
   sellerRating: { average: number; count: number } | null
   reviewed: boolean
   listings: {
@@ -497,6 +500,7 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
               sellerPickedUpAt: ex.seller_picked_up_at ?? null,
               buyerPickedUpAt: ex.buyer_picked_up_at ?? null,
               hasOpenDispute: !!ex.hasOpenDispute,
+              pickupClockAt: ex.pickup_clock_at ?? null,
             })
 
             // Buyer-only: a Directions link to the confirmed pickup address. Uses the
