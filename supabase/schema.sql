@@ -4197,3 +4197,72 @@ $$ language sql stable security definer set search_path = public, pg_temp;
 revoke execute on function admin_member_history(uuid) from public, anon;
 grant execute on function admin_member_history(uuid) to authenticated;
 -- ──────────────────────────────────────────────────────────────────────────────
+
+-- ── Migration: who was at fault ──────────────────────────────────────────────
+-- Run this block in Supabase SQL Editor:
+
+-- Its own table, not columns on disputes: a member can read the whole row of a
+-- dispute they filed. No row means it hasn't been decided.
+create table if not exists dispute_faults (
+  dispute_id uuid primary key references disputes(id) on delete cascade,
+  fault text not null check (fault in ('buyer', 'seller', 'both', 'none')),
+  note text not null default '',
+  decided_by uuid references profiles(id) on delete set null,
+  decided_at timestamptz not null default now()
+);
+alter table dispute_faults enable row level security;
+revoke insert, update, delete, truncate on dispute_faults from anon, authenticated;
+drop policy if exists "Only admins see who was at fault" on dispute_faults;
+create policy "Only admins see who was at fault" on dispute_faults for select using ((select lbe_private.is_admin()));
+
+-- Marks a settled dispute, or changes the mark. It never moves credits.
+create or replace function admin_set_dispute_fault(p_dispute_id uuid, p_fault text, p_note text)
+returns text as $$
+declare v_status text;
+begin
+  if not lbe_private.is_admin() then return 'not_allowed'; end if;
+  if p_fault is null or p_fault not in ('buyer', 'seller', 'both', 'none') then return 'fault_required'; end if;
+  select status into v_status from disputes where id = p_dispute_id for update;
+  if not found then return 'not_found'; end if;
+  if v_status = 'open' then return 'wrong_status'; end if;
+  insert into dispute_faults (dispute_id, fault, note, decided_by)
+  values (p_dispute_id, p_fault, left(btrim(coalesce(p_note, '')), 500), auth.uid())
+  on conflict (dispute_id) do update
+    set fault = excluded.fault, note = excluded.note, decided_by = excluded.decided_by, decided_at = now();
+  return 'ok';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+revoke execute on function admin_set_dispute_fault(uuid, text, text) from public, anon;
+grant execute on function admin_set_dispute_fault(uuid, text, text) to authenticated;
+
+-- Settling and recording fault together, so neither happens without the other.
+create or replace function admin_settle_with_fault(p_dispute_id uuid, p_outcome text, p_fault text, p_note text)
+returns text as $$
+declare v_result text;
+begin
+  if not lbe_private.is_admin() then return 'not_allowed'; end if;
+  if p_fault is null or p_fault not in ('buyer', 'seller', 'both', 'none') then return 'fault_required'; end if;
+  v_result := admin_settle_dispute(p_dispute_id, p_outcome);
+  if v_result <> 'ok' then return v_result; end if;
+  return admin_set_dispute_fault(p_dispute_id, p_fault, p_note);
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+revoke execute on function admin_settle_with_fault(uuid, text, text, text) from public, anon;
+grant execute on function admin_settle_with_fault(uuid, text, text, text) to authenticated;
+
+-- A report closed with "action taken" counts as a fault, so that can change too.
+create or replace function admin_change_report_result(p_report_id uuid, p_status text)
+returns text as $$
+declare v_status text;
+begin
+  if not lbe_private.is_admin() then return 'not_allowed'; end if;
+  select status into v_status from reports where id = p_report_id for update;
+  if not found then return 'not_found'; end if;
+  if v_status = 'open' or p_status is null or p_status not in ('actioned', 'dismissed') then return 'wrong_status'; end if;
+  update reports set status = p_status, closed_by = auth.uid(), closed_at = now() where id = p_report_id;
+  return 'ok';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+revoke execute on function admin_change_report_result(uuid, text) from public, anon;
+grant execute on function admin_change_report_result(uuid, text) to authenticated;
+-- ──────────────────────────────────────────────────────────────────────────────

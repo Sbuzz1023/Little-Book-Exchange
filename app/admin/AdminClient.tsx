@@ -10,6 +10,7 @@ import DisputesAdminTab from './DisputesAdminTab'
 import DisputeRow from './DisputeRow'
 import ReportsAdminTab from './ReportsAdminTab'
 import { reportHeadline } from './ReportRow'
+import { buildFaults, REPEAT_OFFENDER_AT } from '@/lib/faults'
 import MemberHistory from './MemberHistory'
 import SuspendButton from './SuspendButton'
 import { REPORT_REASONS, REPORT_STATUS, type AdminReport, type MemberRecord } from '@/lib/reports/types'
@@ -327,12 +328,17 @@ export function UsersTab({
   const [form, setForm] = useState<User | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
 
+  const [worstFirst, setWorstFirst] = useState(false)
+  const faults = useMemo(() => buildFaults(enrichedDisputes, reports), [enrichedDisputes, reports])
+  const faultCount = (id: string) => faults[id]?.length ?? 0
+
   const filtered = useMemo(() =>
     users.filter(u =>
       u.username.toLowerCase().includes(search.toLowerCase()) ||
       u.email.toLowerCase().includes(search.toLowerCase()) ||
       u.city.toLowerCase().includes(search.toLowerCase())
     ), [users, search])
+  const shown = worstFirst ? [...filtered].sort((a, b) => faultCount(b.id) - faultCount(a.id)) : filtered
 
   function openEdit(u: User) { setEditTarget(u); setForm({ ...u }); setSaveError(null) }
 
@@ -376,18 +382,27 @@ export function UsersTab({
           <table className="w-full">
             <thead>
               <tr className="border-b border-[#f1f5f9] bg-[#f8fafc]">
-                {['User','City','State','Books','Sold','Bought','Credits','Reviews','Disputes','Status','Admin'].map(h => (
-                  <th key={h} className="px-4 py-3 text-left text-[11px] font-extrabold text-[#94a3b8] uppercase tracking-wider whitespace-nowrap">{h}</th>
+                {['User','City','State','Books','Sold','Bought','Credits','Reviews','Disputes','At fault','Status','Admin'].map(h => (
+                  <th key={h} aria-sort={h === 'At fault' && worstFirst ? 'descending' : undefined}
+                    className="px-4 py-3 text-left text-[11px] font-extrabold text-[#94a3b8] uppercase tracking-wider whitespace-nowrap">
+                    {h !== 'At fault' ? h : (
+                      <button type="button" onClick={() => setWorstFirst(w => !w)} title="Sort by most faults"
+                        className="uppercase tracking-wider font-extrabold underline" style={{ color: worstFirst ? '#dc2626' : '#64748b' }}>
+                        At fault {worstFirst ? '▼' : '↕'}
+                      </button>
+                    )}
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {filtered.map(u => (
+              {shown.map(u => (
                 <tr key={u.id} onClick={() => openEdit(u)} style={{ cursor: 'pointer' }}
                   className="border-b border-[#f8fafc] hover:bg-[#fafafa] transition-colors">
                   <td className="px-4 py-3">
                     <div className="font-black text-[13px] text-[#1e293b]">{u.username}
-                      {records[u.id]?.isRepeat && <span className="ml-2 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#fef3c7] text-[#b45309]">Repeat</span>}
+                      {records[u.id]?.isRepeat && <span className="ml-2 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#fef3c7] text-[#b45309] whitespace-nowrap inline-block">Several complaints</span>}
+                      {faultCount(u.id) >= REPEAT_OFFENDER_AT && <span className="ml-2 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#dc2626] text-white whitespace-nowrap inline-block">Repeat offender</span>}
                     </div>
                     <div className="text-[11px] text-[#94a3b8] font-semibold">{u.email}</div>
                     <div className="text-[10px] text-[#cbd5e1] font-semibold">Joined {u.joined}</div>
@@ -400,6 +415,7 @@ export function UsersTab({
                   <td className="px-4 py-3 text-[13px] font-extrabold text-[#f59e0b] text-center">{u.credits}</td>
                   <td className="px-4 py-3 text-[13px] font-semibold text-[#64748b] text-center">{u.reviews}</td>
                   <td className="px-4 py-3 text-[12px] font-semibold text-[#64748b] text-center whitespace-nowrap">{formatDisputeTally(disputeTally[u.id])}</td>
+                  <td className="px-4 py-3 text-[13px] font-extrabold text-center" style={{ color: faultCount(u.id) >= REPEAT_OFFENDER_AT ? '#dc2626' : '#64748b' }}>{faultCount(u.id) || '—'}</td>
                   <td className="px-4 py-3">
                     <span className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full whitespace-nowrap ${records[u.id]?.suspendedAt ? 'bg-[#fef2f2] text-[#dc2626]' : 'bg-[#ecfdf5] text-[#059669]'}`}>
                       {records[u.id]?.suspendedAt ? '● Suspended' : '● Active'}
@@ -528,6 +544,16 @@ export function UsersTab({
                     </p>
                   ))}
                   <p className="font-bold text-[13px] text-[#475569] mt-2">🚫 Blocked by {cardRecord.blockedBy}</p>
+                  {disputesLoaded && (
+                    <div data-testid="fault-record" className="mt-3 rounded-xl px-3 py-2" style={{ background: faultCount(form.id) ? '#fef2f2' : '#f8fafc' }}>
+                      <p className="font-black text-[13px]" style={{ color: faultCount(form.id) ? '#dc2626' : '#64748b' }}>⚠️ At fault: {faultCount(form.id)}</p>
+                      {faults[form.id]?.map(f => (
+                        <p key={f.key} className="font-semibold text-[12px] text-[#475569] py-1" style={{ overflowWrap: 'anywhere' }}>
+                          {`${new Date(f.at).toLocaleDateString()} · ${f.text}${f.note ? ` · “${f.note}”` : ''}`}
+                        </p>
+                      ))}
+                    </div>
+                  )}
                   {cardRecord.suspendedAt && (
                     <p className="font-bold text-[13px] mt-2" style={{ color: '#dc2626' }}>
                       Suspended {new Date(cardRecord.suspendedAt).toLocaleDateString()}{cardRecord.suspendedReason && `: ${cardRecord.suspendedReason}`}
@@ -964,9 +990,10 @@ export default function AdminClient() {
         ...(convos ?? []).flatMap(c => [c.buyer_id, c.seller_id]),
       ].filter(Boolean)))
       const { data: profileRows } = await supabase.from('profiles').select('id, username, deleted_at').in('id', userIds)
-      const [{ data: blocks }, { data: recordRows }] = await Promise.all([
+      const [{ data: blocks }, { data: recordRows }, { data: faultRows }] = await Promise.all([
         supabase.from('member_blocks').select('blocker_id, blocked_id'),
         supabase.rpc('admin_member_records'),
+        supabase.from('dispute_faults').select('dispute_id, fault, note'),
       ])
       const userNames: Record<string, string> = {}
       for (const p of profileRows ?? []) userNames[p.id] = displayName(p, 'Unknown')
@@ -975,6 +1002,7 @@ export default function AdminClient() {
         setEnrichedDisputes(enrichDisputes(rows as RawDispute[], (convos ?? []) as ConversationParticipants[], listingTitles, userNames, {
           bookCounts,
           blocks: blocks ?? [],
+          faults: faultRows ?? [],
           suspendedIds: ((recordRows ?? []) as MemberRecordRow[]).filter(r => r.suspended_at).map(r => r.user_id),
         }))
         setDisputesLoaded(true)

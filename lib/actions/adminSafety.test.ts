@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { settleDispute, setDisputeCounts, setSuspended, closeReport, takeDownListing, markReportsRead, readChat, getMemberHistory } from './adminSafety'
+import { settleDispute, setDisputeCounts, setSuspended, closeReport, takeDownListing, markReportsRead, setDisputeFault, changeReportResult, readChat, getMemberHistory } from './adminSafety'
 
 const requireAdmin = vi.fn()
 vi.mock('./libraryLocations', () => ({ requireAdmin: () => requireAdmin() }))
@@ -12,7 +12,9 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: () => ({ rpc: (...a: unk
 beforeEach(() => { vi.clearAllMocks(); requireAdmin.mockResolvedValue({ ok: true, userId: 'a' }); status = 'ok' })
 
 const calls: [string, () => Promise<unknown>, string, object][] = [
-  ['settleDispute', () => settleDispute('d', 'completed'), 'admin_settle_dispute', { p_dispute_id: 'd', p_outcome: 'completed' }],
+  ['settleDispute', () => settleDispute('d', 'completed', 'seller', 'why'), 'admin_settle_with_fault', { p_dispute_id: 'd', p_outcome: 'completed', p_fault: 'seller', p_note: 'why' }],
+  ['setDisputeFault', () => setDisputeFault('d', 'both', ''), 'admin_set_dispute_fault', { p_dispute_id: 'd', p_fault: 'both', p_note: '' }],
+  ['changeReportResult', () => changeReportResult('r', 'dismissed'), 'admin_change_report_result', { p_report_id: 'r', p_status: 'dismissed' }],
   ['setDisputeCounts', () => setDisputeCounts('d', false), 'admin_set_dispute_counts', { p_dispute_id: 'd', p_counts: false }],
   ['setSuspended', () => setSuspended('u', true, 'why'), 'admin_set_suspended', { p_user: 'u', p_suspended: true, p_reason: 'why' }],
   ['closeReport', () => closeReport('r', 'dismissed'), 'admin_close_report', { p_report_id: 'r', p_status: 'dismissed' }],
@@ -35,12 +37,13 @@ describe('explains what went wrong', () => {
     ['confirmed_exchange', 'This book is in a confirmed exchange. Settle that first.'],
     ['sold', 'This book has already been exchanged.'],
     ['is_admin', "Admins can't be suspended. Remove their admin access first."],
+    ['fault_required', 'Choose who was at fault first.'],
     ['reason_required', 'Please give a reason.'],
     ['wrong_status', "That isn't possible right now. Refresh and try again."],
     [null, 'Something went wrong. Please try again.'],
   ])('%s', async (s, error) => {
     status = s
-    expect(await settleDispute('d', 'completed')).toEqual({ ok: false, error })
+    expect(await settleDispute('d', 'completed', 'none', '')).toEqual({ ok: false, error })
   })
 })
 it('markReportsRead stamps only the given reports', async () => {

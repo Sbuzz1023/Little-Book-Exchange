@@ -1,6 +1,6 @@
 'use client'
 import { useState } from 'react'
-import { closeReport, takeDownListing } from '@/lib/actions/adminSafety'
+import { changeReportResult, closeReport, takeDownListing } from '@/lib/actions/adminSafety'
 import { adminDeleteReview } from '@/lib/actions/reviews'
 import { DELETED_USER } from '@/lib/displayName'
 import { REPORT_REASONS, REPORT_STATUS, type AdminReport } from '@/lib/reports/types'
@@ -80,6 +80,11 @@ export default function ReportRow({ report: r, onChanged, onOpenChat }: {
         )}
         {canReach(r.reporterId, r.reporterName) && <AdminButton color="#0ea5e9" onClick={() => onOpenChat(r.reporterId!)}>💬 Message reporter</AdminButton>}
         {canReach(r.reportedId, r.reportedName) && <AdminButton color="#0ea5e9" onClick={() => onOpenChat(r.reportedId!)}>💬 Message reported member</AdminButton>}
+        {!open && (
+          <AdminButton color="#64748b" disabled={busy} onClick={() => run(() => changeReportResult(r.id, r.status === 'actioned' ? 'dismissed' : 'actioned'))}>
+            {r.status === 'actioned' ? 'Change to dismissed' : 'Change to action taken'}
+          </AdminButton>
+        )}
         {open && (
           <>
             <AdminButton color="#059669" disabled={busy} onClick={() => run(() => closeReport(r.id, 'actioned'))}>Close: action taken</AdminButton>

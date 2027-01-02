@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { requireAdmin } from './libraryLocations'
+import type { Fault } from '@/lib/faults'
 
 type Result = { ok: boolean; error?: string }
 
@@ -14,6 +15,7 @@ const ERRORS: Record<string, string> = {
   confirmed_exchange: 'This book is in a confirmed exchange. Settle that first.',
   sold: 'This book has already been exchanged.',
   is_admin: "Admins can't be suspended. Remove their admin access first.",
+  fault_required: 'Choose who was at fault first.',
   reason_required: 'Please give a reason.',
   wrong_status: "That isn't possible right now. Refresh and try again.",
 }
@@ -31,8 +33,14 @@ async function run(fn: string, args: Record<string, unknown>): Promise<Result> {
   return { ok: false, error: ERRORS[data as string] ?? 'Something went wrong. Please try again.' }
 }
 
-export async function settleDispute(id: string, outcome: 'completed' | 'cancelled' | 'dismissed' | 'closed'): Promise<Result> {
-  return run('admin_settle_dispute', { p_dispute_id: id, p_outcome: outcome })
+export async function settleDispute(
+  id: string, outcome: 'completed' | 'cancelled' | 'dismissed' | 'closed', fault: Fault, note: string
+): Promise<Result> {
+  return run('admin_settle_with_fault', { p_dispute_id: id, p_outcome: outcome, p_fault: fault, p_note: note })
+}
+
+export async function setDisputeFault(id: string, fault: Fault, note: string): Promise<Result> {
+  return run('admin_set_dispute_fault', { p_dispute_id: id, p_fault: fault, p_note: note })
 }
 
 export async function setDisputeCounts(id: string, counts: boolean): Promise<Result> {
@@ -45,6 +53,10 @@ export async function setSuspended(userId: string, suspended: boolean, reason?: 
 
 export async function closeReport(id: string, status: 'actioned' | 'dismissed'): Promise<Result> {
   return run('admin_close_report', { p_report_id: id, p_status: status })
+}
+
+export async function changeReportResult(id: string, status: 'actioned' | 'dismissed'): Promise<Result> {
+  return run('admin_change_report_result', { p_report_id: id, p_status: status })
 }
 
 export async function takeDownListing(id: string): Promise<Result> {

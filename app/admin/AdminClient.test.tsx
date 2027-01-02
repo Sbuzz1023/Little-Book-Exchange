@@ -180,8 +180,8 @@ describe('UsersTab - records and suspending', () => {
 
   it('flags repeat trouble in the list', () => {
     const { container } = show()
-    expect(rowFor(container, 'Sam').textContent).toContain('Repeat')
-    expect(rowFor(container, 'Alex').textContent).not.toContain('Repeat')
+    expect(rowFor(container, 'Sam').textContent).toContain('Several complaints')
+    expect(rowFor(container, 'Alex').textContent).not.toContain('Several complaints')
   })
 
   it('lists reports and blocks on the card', () => {
@@ -213,6 +213,41 @@ describe('UsersTab - records and suspending', () => {
     fireEvent.click(rowFor(container, 'Sam'))
     fireEvent.click(within(modalFor(container)).getByText('Suspend member'))
     await waitFor(() => expect(setSuspended).toHaveBeenCalledWith('u2', true, 'Scams'))
+  })
+
+  describe('at fault', () => {
+    const blamed = (n: number, fault: 'seller' | 'buyer' = 'seller') => Array.from({ length: n }, (_, i) => makeDispute({
+      id: `f${i}`, status: 'resolved', resolvedAt: '2027-01-02T12:00:00Z', fault, faultNote: 'Never left the book out' }))
+    const list = (n: number, fault?: 'seller' | 'buyer') => render(
+      <UsersTab users={users} setUsers={vi.fn()} toggleAdmin={vi.fn()} disputeTally={{}} enrichedDisputes={blamed(n, fault)} disputesLoaded
+        onDisputesChanged={vi.fn()} records={{ u2: { ...record, isRepeat: false } as any }} reports={[]} />)
+
+    it('labels a repeat offender from two faults, not one', () => {
+      const one = list(1)
+      expect(rowFor(one.container, 'Sam').textContent).not.toContain('Repeat offender')
+      one.unmount()
+      const two = list(2)
+      expect(rowFor(two.container, 'Sam').textContent).toContain('Repeat offender')
+      expect(rowFor(two.container, 'Alex').textContent).not.toContain('Repeat offender')
+    })
+
+    it('sorts the worst to the top', () => {
+      const { container, getByRole } = list(1)
+      const names = () => Array.from(container.querySelectorAll('tbody tr')).map(r => r.textContent!.startsWith('Sam') ? 'Sam' : 'other')
+      expect(names()[0]).toBe('other')
+      fireEvent.click(getByRole('button', { name: /At fault/ }))
+      expect(names()[0]).toBe('Sam')
+      fireEvent.click(getByRole('button', { name: /At fault/ }))
+      expect(names()[0]).toBe('other')
+    })
+
+    it('lists each fault on the card', () => {
+      const { container } = list(2)
+      fireEvent.click(rowFor(container, 'Sam'))
+      const card = modalFor(container).textContent
+      expect(card).toContain('At fault: 2')
+      expect(card).toContain('Dune · with Alex · “Never left the book out”')
+    })
   })
 
   it('does not offer to suspend an admin', () => {

@@ -1,3 +1,5 @@
+import type { Fault } from './faults'
+
 export type DisputeStatus = 'open' | 'resolved' | 'unresolved'
 export type DisputeSource = 'member' | 'block' | 'suspend'
 export type DisputeOutcome = 'completed' | 'cancelled' | 'dismissed' | 'closed'
@@ -45,6 +47,9 @@ export type EnrichedDispute = {
   source: DisputeSource
   outcome: DisputeOutcome | null
   counts: boolean
+  // Null until an admin decides.
+  fault: Fault | null
+  faultNote: string
   exchangeStatus: string | null
   bookCount: number
   buyerPickedUpAt: string | null
@@ -62,6 +67,7 @@ export type DisputeExtras = {
   bookCounts?: Record<string, number>
   blocks?: { blocker_id: string; blocked_id: string }[]
   suspendedIds?: string[]
+  faults?: { dispute_id: string; fault: Fault; note: string }[]
 }
 
 export function enrichDisputes(
@@ -69,7 +75,7 @@ export function enrichDisputes(
   conversations: ConversationParticipants[],
   listingTitles: Record<string, string>,
   userNames: Record<string, string>,
-  { bookCounts = {}, blocks = [], suspendedIds = [] }: DisputeExtras = {}
+  { bookCounts = {}, blocks = [], suspendedIds = [], faults = [] }: DisputeExtras = {}
 ): EnrichedDispute[] {
   const convoMap: Record<string, ConversationParticipants> = {}
   for (const c of conversations) convoMap[c.id] = c
@@ -79,6 +85,7 @@ export function enrichDisputes(
     const otherPartyId = d.against_id ?? (convo
       ? (d.reporter_id === convo.buyer_id ? convo.seller_id : convo.buyer_id)
       : null)
+    const fault = faults.find(f => f.dispute_id === d.id)
     const pair = convo ? [convo.buyer_id, convo.seller_id] : []
     const name = (id: string) => userNames[id] ?? 'Unknown'
     const stuckBecause = [
@@ -105,6 +112,8 @@ export function enrichDisputes(
       source: d.source ?? 'member',
       outcome: d.outcome ?? null,
       counts: d.counts ?? true,
+      fault: fault?.fault ?? null,
+      faultNote: fault?.note ?? '',
       exchangeStatus: convo?.exchange_status ?? null,
       bookCount: (convo?.listing_id && bookCounts[convo.listing_id]) || 1,
       buyerPickedUpAt: convo?.buyer_picked_up_at ?? null,
