@@ -94,3 +94,97 @@ describe('everyone else', () => {
     expect((await db.query('select id from notifications where user_id = $1', [reader])).rows).toEqual([])
   })
 })
+
+describe('admin_set_suspended', () => {
+  let admin: string
+  beforeAll(async () => { admin = await createUser(db, { isAdmin: true }) })
+  const suspend = (id: string, who = admin, reason: string | null = 'Scams') =>
+    call<string>(db, who, 'admin_set_suspended($1, true, $2)', [id, reason])
+  const lift = (id: string) => call<string>(db, admin, 'admin_set_suspended($1, false)', [id])
+  const status = async (table: 'listings' | 'conversations', id: string) =>
+    (await one<{ s: string }>(`select ${table === 'listings' ? 'status' : 'exchange_status'} s from ${table} where id = $1`, [id])).s
+
+  async function exchange(status: string, sellerId?: string, buyerId?: string) {
+    const seller = sellerId ?? await createUser(db)
+    const buyer = buyerId ?? await createUser(db, { credits: 5 })
+    const listing = await seedListing(db, seller, { status: status === 'requested' ? 'pending' : 'sold' })
+    return { seller, buyer, listing, convo: await seedConversation(db, { listingId: listing, buyerId: buyer, sellerId: seller, status }) }
+  }
+
+  it('cancels requested exchanges as buyer and as seller, and tells the other member', async () => {
+    const me = await createUser(db, { credits: 5 })
+    const selling = await exchange('requested', me)
+    const buying = await exchange('requested', undefined, me)
+    expect(await suspend(me)).toBe('ok')
+    for (const e of [selling, buying]) {
+      expect(await status('conversations', e.convo)).toBe('cancelled')
+      expect(await status('listings', e.listing)).toBe('active')
+    }
+    const bodies = async (who: string) => (await db.query<{ body: string }>('select body from notifications where user_id = $1', [who])).rows.map(r => r.body)
+    expect(await bodies(selling.buyer)).toEqual(['This exchange was cancelled. Your credits are available again.'])
+    expect(await bodies(buying.seller)).toEqual(['This exchange was cancelled. Your book is available again.'])
+    expect(await bodies(me)).toEqual([])
+  })
+
+  it('opens a dispute for each confirmed exchange without one, and holds the credits', async () => {
+    const me = await createUser(db, { credits: 5 })
+    const fresh = await exchange('confirmed', undefined, me)
+    const already = await exchange('confirmed', me)
+    await call(db, already.buyer, `file_dispute($1, 'x')`, [already.convo])
+    await suspend(me)
+    const { rows } = await db.query('select conversation_id, source, reporter_id, against_id, status from disputes where conversation_id = any($1)', [[fresh.convo, already.convo]])
+    expect(rows).toHaveLength(2)
+    expect(rows).toContainEqual({ conversation_id: fresh.convo, source: 'suspend', reporter_id: null, against_id: me, status: 'open' })
+    expect(await credits(db, me)).toBe(5)
+  })
+
+  it('hides listings, and lifting brings them back while cancelled exchanges stay cancelled', async () => {
+    const me = await createUser(db)
+    const paused = await seedListing(db, me, { status: 'paused' })
+    const e = await exchange('requested', me)
+    await suspend(me)
+    expect(await asUser(db, e.buyer, 'select id from listings where user_id = $1', [me])).toEqual([])
+    expect(await lift(me)).toBe('ok')
+    expect(await asUser(db, e.buyer, 'select id from listings where user_id = $1', [me])).toHaveLength(2)
+    expect(await status('listings', paused)).toBe('paused')
+    expect(await status('conversations', e.convo)).toBe('cancelled')
+    await say(me, e.convo)
+  })
+
+  it('changes nothing when suspended twice, and records each suspension', async () => {
+    const e = await exchange('confirmed')
+    await suspend(e.seller); await suspend(e.seller, admin, 'Again')
+    expect((await db.query('select id from disputes where conversation_id = $1', [e.convo])).rows).toHaveLength(1)
+    const log = () => asUser(db, admin, 'select reason, lifted_at is not null as lifted from suspensions where user_id = $1', [e.seller])
+    expect(await log()).toEqual([{ reason: 'Scams', lifted: false }])
+    await lift(e.seller)
+    expect(await log()).toEqual([{ reason: 'Scams', lifted: true }])
+  })
+
+  it('refuses admins as targets, members as callers, and an empty reason', async () => {
+    const [a, b] = [await createUser(db), await createUser(db)]
+    expect(await suspend(await createUser(db, { isAdmin: true }))).toBe('is_admin')
+    expect(await suspend(a, b)).toBe('not_allowed')
+    expect(await suspend(a, admin, '  ')).toBe('reason_required')
+    expect(await suspend('00000000-0000-0000-0000-000000000000')).toBe('not_found')
+  })
+
+  it('tells the member they are suspended but never why', async () => {
+    const me = await createUser(db)
+    await suspend(me, admin, 'Secret reason')
+    const [profile] = await asUser(db, me, 'select * from get_my_profile()')
+    expect(profile.suspended_at).not.toBeNull()
+    expect(JSON.stringify(profile)).not.toContain('Secret reason')
+    expect(await asUser(db, me, 'select * from suspensions')).toEqual([])
+  })
+
+  it('lets them delete their account only once disputes are settled', async () => {
+    const e = await exchange('confirmed')
+    await suspend(e.seller)
+    const del = async () => (await one<{ r: string }>('select delete_account($1) r', [e.seller])).r
+    expect(await del()).toBe('open_dispute')
+    const { id } = await one<{ id: string }>('select id from disputes where conversation_id = $1', [e.convo])
+    await call(db, admin, `admin_settle_dispute($1, 'cancelled')`, [id])
+    expect(await del()).toBe('ok')
+  })
+})

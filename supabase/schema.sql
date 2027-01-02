@@ -3835,3 +3835,62 @@ exception when others then
   return 'error';
 end;
 $$ language plpgsql security definer set search_path = public, pg_temp;
+
+-- 5. Suspending members. The reason is kept off profiles because members can
+-- read their whole own profile (get_my_profile).
+create table if not exists suspensions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references profiles(id) on delete cascade,
+  reason text not null,
+  suspended_by uuid references profiles(id),
+  created_at timestamptz not null default now(),
+  lifted_at timestamptz
+);
+create index if not exists suspensions_user_idx on suspensions (user_id);
+alter table suspensions enable row level security;
+drop policy if exists "Admins can view suspensions" on suspensions;
+create policy "Admins can view suspensions" on suspensions for select using ((select lbe_private.is_admin()));
+
+create or replace function admin_set_suspended(p_user uuid, p_suspended boolean, p_reason text default null)
+returns text as $$
+declare
+  v_member profiles%rowtype;
+  v_conv conversations%rowtype;
+begin
+  if not lbe_private.is_admin() then return 'not_allowed'; end if;
+  if p_suspended and btrim(coalesce(p_reason, '')) = '' then return 'reason_required'; end if;
+  perform 1 from listings where user_id = p_user order by id for update;
+  perform 1 from conversations where p_user in (buyer_id, seller_id) order by id for update;
+  select * into v_member from profiles where id = p_user for update;
+  if not found or v_member.deleted_at is not null then return 'not_found'; end if;
+  if v_member.is_admin then return 'is_admin'; end if;
+  if p_suspended = (v_member.suspended_at is not null) then return 'ok'; end if;
+
+  if not p_suspended then
+    update profiles set suspended_at = null where id = p_user;
+    update suspensions set lifted_at = now() where user_id = p_user and lifted_at is null;
+    return 'ok';
+  end if;
+
+  update profiles set suspended_at = now() where id = p_user;
+  insert into suspensions (user_id, reason, suspended_by) values (p_user, btrim(p_reason), auth.uid());
+
+  -- Read only now, so a request that was being made as we started is included.
+  for v_conv in
+    select * from conversations
+    where p_user in (buyer_id, seller_id) and exchange_status in ('requested', 'confirmed')
+    order by id
+  loop
+    if v_conv.exchange_status = 'requested' then
+      perform lbe_private.end_exchange(v_conv.id, 'member', 'active',
+        array[case when v_conv.buyer_id = p_user then v_conv.seller_id else v_conv.buyer_id end]);
+    elsif not exists (select 1 from disputes where conversation_id = v_conv.id and status = 'open') then
+      insert into disputes (conversation_id, against_id, message, source)
+      values (v_conv.id, p_user, 'Opened automatically because a member was suspended.', 'suspend');
+    end if;
+  end loop;
+  return 'ok';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+revoke execute on function admin_set_suspended(uuid, boolean, text) from public, anon;
+grant execute on function admin_set_suspended(uuid, boolean, text) to authenticated;
