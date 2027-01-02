@@ -76,3 +76,75 @@ describe('hiding listings', () => {
     await expect(asUser(db, a, 'select suspended_at from profiles')).rejects.toThrow(/permission denied/)
   })
 })
+
+const say = (who: string, convo: string, body = 'hi') =>
+  asUser(db, who, 'insert into messages (conversation_id, sender_id, body) values ($1, $2, $3)', [convo, who, body])
+const closed = (who: string) => asUser(db, who, 'select conversation_id, reason from my_closed_threads()')
+const SIDES = ['seller', 'buyer'] as const
+
+describe.each(SIDES)('when the %s blocked the other', (side) => {
+  async function world() {
+    const [seller, buyer] = [await createUser(db), await createUser(db, { credits: 5 })]
+    const talked = await seedListing(db, seller)
+    const fresh = await seedListing(db, seller)
+    const convo = await seedConversation(db, { listingId: talked, buyerId: buyer, sellerId: seller })
+    const [blocker, blocked] = side === 'seller' ? [seller, buyer] : [buyer, seller]
+    await block(blocker, blocked)
+    return { seller, buyer, talked, fresh, convo, blocker, blocked }
+  }
+
+  it('refuses chat from both', async () => {
+    const { seller, buyer, convo } = await world()
+    await expect(say(seller, convo)).rejects.toThrow(/row-level security/)
+    await expect(say(buyer, convo)).rejects.toThrow(/row-level security/)
+  })
+
+  it('refuses starting a chat or requesting', async () => {
+    const { buyer, fresh } = await world()
+    expect(await call(db, buyer, 'start_conversation($1)', [fresh])).toEqual({ status: 'not_found' })
+    expect(await call(db, buyer, 'request_book($1)', [fresh])).toEqual({ status: 'not_available' })
+  })
+
+  it('tells each of them only what they should know', async () => {
+    const { blocker, blocked, convo } = await world()
+    expect(await closed(blocker)).toEqual([{ conversation_id: convo, reason: 'you_blocked' }])
+    expect(await closed(blocked)).toEqual([{ conversation_id: convo, reason: 'unavailable' }])
+  })
+
+  it('sends no To Be Read alert, and still alerts others', async () => {
+    const { seller, buyer } = await world()
+    const other = await createUser(db)
+    for (const who of [buyer, other]) {
+      await db.query(`insert into tbr_entries (user_id, title, author, city, state) values ($1, 'Middlemarch', '', '', '')`, [who])
+    }
+    await seedListing(db, seller, { title: 'Middlemarch' })
+    const alerts = async (who: string) =>
+      (await one<{ n: number }>(`select count(*)::int n from notifications where user_id = $1 and type = 'tbr_match'`, [who])).n
+    expect(await alerts(buyer)).toBe(0)
+    expect(await alerts(other)).toBe(1)
+  })
+
+  it('will not move a hidden saved book to To Be Read', async () => {
+    const { buyer, fresh } = await world()
+    await db.query('insert into saved_listings (user_id, listing_id) values ($1, $2)', [buyer, fresh])
+    expect(await call(db, buyer, 'move_saved_to_tbr($1)', [fresh])).toBe('not_found')
+  })
+})
+
+describe('blocking and support', () => {
+  it('leaves support chats working', async () => {
+    const [member, admin] = [await createUser(db), await createUser(db, { isAdmin: true })]
+    await block(member, admin)
+    const { id } = await call<{ id: string }>(db, member, 'start_support_conversation()')
+    await say(member, id, 'help')
+    await say(admin, id, 'hello')
+    expect(await closed(member)).toEqual([])
+  })
+
+  it('leaves unblocked chats open', async () => {
+    const [a, b] = [await createUser(db), await createUser(db)]
+    const convo = await seedConversation(db, { listingId: await seedListing(db, a), buyerId: b, sellerId: a })
+    await say(b, convo)
+    expect(await closed(b)).toEqual([])
+  })
+})

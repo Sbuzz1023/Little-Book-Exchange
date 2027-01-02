@@ -3183,3 +3183,261 @@ returns table (
 $$ language sql stable security definer set search_path = public, pg_temp;
 revoke execute on function my_exchange_books() from public, anon;
 grant execute on function my_exchange_books() to authenticated;
+
+-- 2. Refusing messages, requests and suspended members.
+
+-- Blocking and requesting both take this first, so a request can't slip in
+-- while a block is being made.
+create or replace function lbe_private.lock_pair(p_a uuid, p_b uuid)
+returns void as $$
+  select pg_advisory_xact_lock(hashtextextended(least(p_a, p_b)::text || greatest(p_a, p_b)::text, 0));
+$$ language sql set search_path = public, pg_temp;
+
+create or replace function lbe_private.chat_open(p_conversation_id uuid)
+returns boolean as $$
+  select exists (
+    select 1 from conversations c
+    where c.id = p_conversation_id and c.type = 'exchange'
+      and not exists (select 1 from profiles p where p.id in (c.buyer_id, c.seller_id)
+                      and (p.deleted_at is not null or p.suspended_at is not null))
+      and not lbe_private.pair_blocked(c.buyer_id, c.seller_id));
+$$ language sql stable security definer set search_path = public, pg_temp;
+
+drop policy if exists "Participants can send chat messages" on messages;
+create policy "Participants can send chat messages" on messages
+  for insert with check (
+    kind = 'chat'
+    and auth.uid() = sender_id
+    and exists (select 1 from conversations c
+                where c.id = conversation_id and c.type = 'exchange' and auth.uid() in (c.buyer_id, c.seller_id))
+    and lbe_private.chat_open(conversation_id)
+  );
+
+-- Which of the caller's chats are closed. 'unavailable' covers being blocked
+-- and the other member being suspended, without saying which. Deleted members
+-- are left out: the screens already explain those.
+create or replace function my_closed_threads()
+returns table (conversation_id uuid, reason text) as $$
+  select c.id,
+         case when exists (select 1 from member_blocks b where b.blocker_id = auth.uid() and b.blocked_id = o.id)
+              then 'you_blocked' else 'unavailable' end
+  from conversations c
+  join profiles o on o.id = case when c.buyer_id = auth.uid() then c.seller_id else c.buyer_id end
+  where c.type = 'exchange' and auth.uid() in (c.buyer_id, c.seller_id) and o.deleted_at is null
+    and (o.suspended_at is not null or lbe_private.pair_blocked(c.buyer_id, c.seller_id));
+$$ language sql stable security definer set search_path = public, pg_temp;
+revoke execute on function my_closed_threads() from public, anon;
+grant execute on function my_closed_threads() to authenticated;
+
+create or replace function start_conversation(p_listing_id uuid)
+returns jsonb as $$
+declare
+  v_seller uuid;
+  v_id uuid;
+begin
+  if auth.uid() is null then return jsonb_build_object('status', 'not_allowed'); end if;
+  select l.user_id into v_seller from listings l join profiles p on p.id = l.user_id
+  where l.id = p_listing_id and l.status <> 'removed' and p.deleted_at is null and p.suspended_at is null;
+  if not found then return jsonb_build_object('status', 'not_found'); end if;
+  if v_seller = auth.uid() then return jsonb_build_object('status', 'own_listing'); end if;
+  perform lbe_private.lock_pair(auth.uid(), v_seller);
+  if lbe_private.pair_blocked(auth.uid(), v_seller) then return jsonb_build_object('status', 'not_found'); end if;
+  insert into conversations (listing_id, buyer_id, seller_id) values (p_listing_id, auth.uid(), v_seller)
+  on conflict (listing_id, buyer_id) do nothing
+  returning id into v_id;
+  if v_id is null then
+    select id into v_id from conversations where listing_id = p_listing_id and buyer_id = auth.uid();
+  end if;
+  return jsonb_build_object('status', 'ok', 'id', v_id);
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+
+create or replace function request_book(p_listing_id uuid)
+returns jsonb as $$
+declare
+  v_listing listings%rowtype;
+  v_seller uuid;
+  v_balance integer;
+  v_id uuid;
+begin
+  if auth.uid() is null then return jsonb_build_object('status', 'not_allowed'); end if;
+  select user_id into v_seller from listings where id = p_listing_id;
+  if not found then return jsonb_build_object('status', 'not_available'); end if;
+  if v_seller = auth.uid() then return jsonb_build_object('status', 'own_listing'); end if;
+  perform lbe_private.lock_pair(auth.uid(), v_seller);
+
+  select * into v_listing from listings where id = p_listing_id for update;
+  if not found or v_listing.status <> 'active' then return jsonb_build_object('status', 'not_available'); end if;
+  if exists (select 1 from profiles where id = v_seller and (deleted_at is not null or suspended_at is not null))
+     or lbe_private.pair_blocked(auth.uid(), v_seller) then
+    return jsonb_build_object('status', 'not_available');
+  end if;
+
+  if exists (select 1 from conversations where listing_id = p_listing_id and buyer_id <> auth.uid()
+             and exchange_status in ('requested', 'confirmed')) then
+    return jsonb_build_object('status', 'not_available');
+  end if;
+
+  select credits into v_balance from profiles where id = auth.uid() for update;
+  -- After the lock, so a suspension happening right now is seen.
+  if lbe_private.is_suspended(auth.uid()) then return jsonb_build_object('status', 'not_allowed'); end if;
+  if coalesce(v_balance, 0) - lbe_held_credits(auth.uid(), p_listing_id) < v_listing.book_count then
+    return jsonb_build_object('status', 'insufficient_credits');
+  end if;
+
+  update listings set status = 'pending' where id = p_listing_id;
+
+  insert into conversations (listing_id, buyer_id, seller_id, exchange_status)
+  values (p_listing_id, auth.uid(), v_seller, 'requested')
+  on conflict (listing_id, buyer_id) do update set exchange_status = 'requested', completed_at = null
+  returning id into v_id;
+
+  insert into messages (conversation_id, sender_id, body, kind)
+  values (v_id, auth.uid(), '🛒 I''d like to purchase this book! Please confirm when you''re ready.', 'purchase_request');
+
+  return jsonb_build_object('status', 'ok', 'id', v_id);
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+
+-- Same as before, but never between blocked members or for a suspended seller.
+create or replace function notify_tbr_matches()
+returns trigger as $$
+declare
+  v_entry record;
+  v_seller_state text;
+begin
+  if new.status <> 'active' then
+    return new;
+  end if;
+  if tg_op = 'UPDATE' and old.status = 'active' then
+    return new;
+  end if;
+  if lbe_private.is_suspended(new.user_id) then
+    return new;
+  end if;
+
+  select state into v_seller_state from profiles where id = new.user_id;
+
+  for v_entry in
+    select t.id, t.user_id
+    from tbr_entries t
+    join profiles p on p.id = t.user_id
+    where t.user_id <> new.user_id
+      and p.notify_tbr_match = true
+      and not lbe_private.pair_blocked(t.user_id, new.user_id)
+      and (
+        (t.ol_work_key is not null and t.ol_work_key = new.ol_work_key)
+        or (
+          t.ol_work_key is null
+          and (t.title = '' or new.title ~* ('(^|\W)' || tbr_escape_regex(t.title) || '(\W|$)'))
+          and (t.author = '' or new.author ~* ('(^|\W)' || tbr_escape_regex(t.author) || '(\W|$)'))
+        )
+      )
+      and (t.city = '' or new.city ~* ('(^|\W)' || tbr_escape_regex(t.city) || '(\W|$)'))
+      and (t.state = '' or t.state = v_seller_state)
+  loop
+    insert into notifications (user_id, type, entity_id, title, body)
+    values (v_entry.user_id, 'tbr_match', v_entry.id, 'A book on your TBR is available', new.title || ' by ' || new.author);
+  end loop;
+
+  return new;
+exception when others then
+  raise warning 'notify_tbr_matches failed: %', sqlerrm;
+  return new;
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+
+create or replace function move_saved_to_tbr(p_listing_id uuid)
+returns text as $$
+declare v_listing listings%rowtype;
+begin
+  if auth.uid() is null then return 'not_allowed'; end if;
+  -- Check caller has this listing saved before proceeding
+  if not exists (select 1 from saved_listings where user_id = auth.uid() and listing_id = p_listing_id) then
+    return 'not_found';
+  end if;
+  select * into v_listing from listings
+  where id = p_listing_id and user_id not in (select lbe_private.hidden_owner_ids());
+  if not found then return 'not_found'; end if;
+  insert into tbr_entries (user_id, title, author, city, state)
+  values (auth.uid(), v_listing.title, v_listing.author, coalesce(v_listing.city, ''), '');
+  delete from saved_listings where user_id = auth.uid() and listing_id = p_listing_id;
+  return 'ok';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+
+create or replace function home_top_readers()
+returns table(username text, city text)
+language sql
+security definer
+stable
+set search_path = public, pg_temp
+as $$
+  with posted as (
+    select user_id, count(*)::int as n from listings group by user_id
+  ),
+  exchanged as (
+    select p.id as user_id, count(*)::int as n
+    from profiles p
+    join conversations c
+      on (c.buyer_id = p.id or c.seller_id = p.id)
+     and c.exchange_status = 'completed'
+    group by p.id
+  ),
+  scored as (
+    select p.id, p.username, p.city,
+           coalesce(po.n, 0) + coalesce(ex.n, 0) as score
+    from profiles p
+    left join posted po on po.user_id = p.id
+    left join exchanged ex on ex.user_id = p.id
+    where p.suspended_at is null
+  )
+  select username, city
+  from scored
+  where score > 0 and coalesce(username, '') <> ''
+  order by score desc, username asc
+  limit 4;
+$$;
+
+-- Suspended members can read, use support chat and mark things as seen.
+-- Everything else they try to write is refused. Checks who is acting, so other
+-- members and admins can still settle exchanges with them.
+create or replace function refuse_suspended_member()
+returns trigger as $$
+declare
+  v_row jsonb := to_jsonb(case when tg_op = 'DELETE' then old else new end);
+begin
+  if auth.uid() is null or not lbe_private.is_suspended(auth.uid())
+     or (tg_table_name = 'conversations' and v_row->>'type' = 'admin')
+     or (tg_table_name = 'messages'
+         and exists (select 1 from conversations where id = (v_row->>'conversation_id')::uuid and type = 'admin'))
+     or (tg_table_name = 'profiles' and tg_op = 'UPDATE'
+         and to_jsonb(new) - 'credits_seen_at' = to_jsonb(old) - 'credits_seen_at')
+  then
+    if tg_op = 'DELETE' then return old; end if;
+    return new;
+  end if;
+  raise exception 'Your account is suspended.';
+end;
+$$ language plpgsql security definer set search_path = public, pg_temp;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['profiles', 'listings', 'conversations', 'messages', 'saved_listings', 'tbr_entries',
+                           'library_locations', 'location_reports', 'reviews', 'disputes', 'member_blocks']
+  loop
+    execute format('drop trigger if exists refuse_suspended_member_trigger on public.%I', t);
+    execute format('create trigger refuse_suspended_member_trigger before insert or update or delete on public.%I
+                    for each row execute procedure refuse_suspended_member()', t);
+  end loop;
+end $$;
+
+drop policy if exists "Users can upload photos to their own folder" on storage.objects;
+create policy "Users can upload photos to their own folder" on storage.objects
+  for insert with check (
+    bucket_id = 'book-photos'
+    and auth.uid()::text = (storage.foldername(name))[1]
+    and exists (select 1 from public.profiles p where p.id = auth.uid() and p.deleted_at is null)
+    and not lbe_private.is_suspended(auth.uid())
+  );
