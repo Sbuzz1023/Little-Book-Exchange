@@ -3093,3 +3093,93 @@ end;
 $$ language plpgsql security definer set search_path = public, pg_temp;
 grant execute on function request_book(uuid) to authenticated;
 -- ──────────────────────────────────────────────────────────────────────────────
+
+-- ── Migration: report, block, suspend ────────────────────────────────────────
+-- Run this block in Supabase SQL Editor:
+-- See docs/superpowers/specs/2027-01-01-report-block-suspend-design.md.
+
+-- 1. Blocks, suspensions, and hiding listings.
+create table if not exists member_blocks (
+  blocker_id uuid not null references profiles(id) on delete cascade,
+  blocked_id uuid not null references profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (blocker_id, blocked_id),
+  check (blocker_id <> blocked_id)
+);
+create index if not exists member_blocks_blocked_idx on member_blocks (blocked_id);
+alter table member_blocks enable row level security;
+
+-- Private: profiles has no table-level select grant, so members can't read it.
+alter table profiles add column if not exists suspended_at timestamptz;
+
+-- Helpers that could tell someone they were blocked. Supabase's API only
+-- exposes the public schema, so policies can use these but members can't.
+create schema if not exists lbe_private;
+grant usage on schema lbe_private to anon, authenticated, service_role;
+
+create or replace function lbe_private.is_admin()
+returns boolean as $$
+  select exists (select 1 from profiles where id = auth.uid() and is_admin);
+$$ language sql stable security definer set search_path = public, pg_temp;
+
+create or replace function lbe_private.is_suspended(p_user uuid)
+returns boolean as $$
+  select exists (select 1 from profiles where id = p_user and suspended_at is not null);
+$$ language sql stable security definer set search_path = public, pg_temp;
+
+create or replace function lbe_private.pair_blocked(p_a uuid, p_b uuid)
+returns boolean as $$
+  select exists (select 1 from member_blocks
+                 where (blocker_id = p_a and blocked_id = p_b) or (blocker_id = p_b and blocked_id = p_a));
+$$ language sql stable security definer set search_path = public, pg_temp;
+
+-- Whose listings the caller must not see (their own and admins' views are
+-- handled by the policy).
+create or replace function lbe_private.hidden_owner_ids()
+returns setof uuid as $$
+  select id from profiles where suspended_at is not null
+  union select blocked_id from member_blocks where blocker_id = auth.uid()
+  union select blocker_id from member_blocks where blocked_id = auth.uid();
+$$ language sql stable security definer set search_path = public, pg_temp;
+
+drop policy if exists "Members see blocks they made" on member_blocks;
+create policy "Members see blocks they made" on member_blocks for select using (
+  blocker_id = auth.uid() or (select lbe_private.is_admin())
+);
+
+-- Policies combine with OR, so one older read-everything policy left behind
+-- would undo the hiding. Dropped by what they do, whatever they're called.
+do $$
+declare p record;
+begin
+  for p in select policyname, tablename from pg_policies
+           where schemaname = 'public' and tablename in ('listings', 'listing_books') and cmd = 'SELECT'
+  loop
+    execute format('drop policy %I on public.%I', p.policyname, p.tablename);
+  end loop;
+end $$;
+-- The selects in brackets run once per query instead of once per row.
+create policy "Listings are viewable unless hidden" on listings for select using (
+  user_id = (select auth.uid())
+  or (select lbe_private.is_admin())
+  or user_id not in (select lbe_private.hidden_owner_ids())
+);
+create policy "Listing books follow their listing" on listing_books for select using (
+  exists (select 1 from listings l where l.id = listing_id)
+);
+
+-- Books in the caller's own exchanges, including ones now hidden from them, so
+-- old chats and History keep their titles and covers.
+create or replace function my_exchange_books()
+returns table (
+  id uuid, title text, author text, photo_url text, cover_url text, city text,
+  pickup_description text, status text, book_count integer, visible boolean
+) as $$
+  select l.id, l.title, l.author, l.photo_url, l.cover_url, l.city, l.pickup_description, l.status, l.book_count,
+         l.user_id = auth.uid() or lbe_private.is_admin()
+           or l.user_id not in (select lbe_private.hidden_owner_ids())
+  from listings l
+  where exists (select 1 from conversations c where c.listing_id = l.id and auth.uid() in (c.buyer_id, c.seller_id));
+$$ language sql stable security definer set search_path = public, pg_temp;
+revoke execute on function my_exchange_books() from public, anon;
+grant execute on function my_exchange_books() to authenticated;
