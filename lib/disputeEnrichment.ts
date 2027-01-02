@@ -54,6 +54,8 @@ export type EnrichedDispute = {
   // False when dismissing would strand them: blocked or suspended members
   // can't finish an exchange.
   canDismiss: boolean
+  // Such as "Alex blocked Sam" or "Sam is suspended".
+  stuckBecause: string[]
 }
 
 export type DisputeExtras = {
@@ -78,10 +80,12 @@ export function enrichDisputes(
       ? (d.reporter_id === convo.buyer_id ? convo.seller_id : convo.buyer_id)
       : null)
     const pair = convo ? [convo.buyer_id, convo.seller_id] : []
-    const stuck = convo?.exchange_status === 'confirmed' && (
-      pair.some(id => suspendedIds.includes(id))
-      || blocks.some(b => pair.includes(b.blocker_id) && pair.includes(b.blocked_id))
-    )
+    const name = (id: string) => userNames[id] ?? 'Unknown'
+    const stuckBecause = [
+      ...blocks.filter(b => pair.includes(b.blocker_id) && pair.includes(b.blocked_id))
+        .map(b => `${name(b.blocker_id)} blocked ${name(b.blocked_id)}`),
+      ...pair.filter(id => suspendedIds.includes(id)).map(id => `${name(id)} is suspended`),
+    ]
 
     return {
       id: d.id,
@@ -107,7 +111,8 @@ export function enrichDisputes(
       sellerPickedUpAt: convo?.seller_picked_up_at ?? null,
       buyerName: (convo && userNames[convo.buyer_id]) ?? 'Unknown',
       sellerName: (convo && userNames[convo.seller_id]) ?? 'Unknown',
-      canDismiss: !stuck,
+      canDismiss: convo?.exchange_status !== 'confirmed' || stuckBecause.length === 0,
+      stuckBecause,
     }
   })
 }

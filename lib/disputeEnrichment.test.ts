@@ -130,3 +130,12 @@ describe('settling details', () => {
     expect(enrich(raw(), { ...convo, exchange_status: 'completed' }, { suspendedIds: ['b'] }).canDismiss).toBe(true)
   })
 })
+
+describe('why an exchange is stuck', () => {
+  const dispute = { id: 'd', conversation_id: 'c', reporter_id: 'b', message: '', status: 'open' as const, created_at: '', resolved_at: null }
+  const convo = { id: 'c', listing_id: null, buyer_id: 'b', seller_id: 's', exchange_status: 'confirmed' }
+  it('names each block and suspension', () => {
+    const [d] = enrichDisputes([dispute], [convo], {}, { b: 'Bo', s: 'Sal' }, { blocks: [{ blocker_id: 's', blocked_id: 'b' }], suspendedIds: ['b'] })
+    expect(d.stuckBecause).toEqual(['Sal blocked Bo', 'Bo is suspended'])
+  })
+})

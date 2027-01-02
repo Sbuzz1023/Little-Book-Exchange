@@ -3,12 +3,16 @@ import { render, fireEvent, within, waitFor, act } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import AdminClient, { UsersTab, formatDisputeTally, formatDisputeCounts } from './AdminClient'
 import { openAdminChat } from '@/lib/actions/emailAdmin'
+import { makeDispute } from './disputeFixture'
+import { setSuspended } from '@/lib/actions/adminSafety'
 import type { EnrichedDispute } from '@/lib/disputeEnrichment'
 
 vi.mock('@/lib/actions/admin', () => ({
   adminUpdateUserCredits: vi.fn(() => Promise.resolve({ ok: true })),
 }))
 
+vi.mock('@/lib/actions/adminSafety', () => ({ setSuspended: vi.fn(() => Promise.resolve({ ok: true })) }))
+vi.mock('./ReportsAdminTab', () => ({ default: () => <div data-testid="reports-tab" /> }))
 vi.mock('@/lib/actions/emailAdmin', () => ({ openAdminChat: vi.fn() }))
 
 // Every query resolves to empty data; enough for AdminClient's load effects.
@@ -54,7 +58,7 @@ const users = [
 ]
 
 const disputes: EnrichedDispute[] = [
-  { id: 'd1', conversationId: 'c1', message: 'Never showed up', status: 'open', createdAt: '2026-08-01T00:00:00.000Z', resolvedAt: null, adminReadAt: null, reporterId: 'u1', reporterName: 'Alex', otherPartyId: 'u2', buyerId: 'u1', sellerId: 'u2', otherPartyName: 'Sam', bookTitle: 'Dune' },
+  makeDispute({ id: 'd1', conversationId: 'c1', message: 'Never showed up', status: 'open', createdAt: '2026-08-01T00:00:00.000Z', resolvedAt: null, adminReadAt: null, reporterId: 'u1', reporterName: 'Alex', otherPartyId: 'u2', buyerId: 'u1', sellerId: 'u2', otherPartyName: 'Sam', bookTitle: 'Dune' }),
 ]
 
 const disputeTally = { u1: { filed: 1, against: 0 }, u2: { filed: 0, against: 1 } }
@@ -119,16 +123,6 @@ describe('UsersTab', () => {
     expect(getByText('Edit User')).toBeTruthy()
   })
 
-  it('toggling status inside a row updates status but does not open the card', () => {
-    const { container, queryByText } = render(<Harness />)
-    const alexRow = rowFor(container, 'Alex')
-    // Every row starts 'active', so '● Active' is not unique across the table
-    // — scope the query to Alex's own row.
-    fireEvent.click(within(alexRow).getByText('● Active'))
-    expect(queryByText('Edit User')).toBeNull()
-    expect(within(alexRow).getByText('● Suspended')).toBeTruthy()
-  })
-
   it('toggling admin inside a row calls toggleAdmin but does not open the card', () => {
     const toggleAdmin = vi.fn()
     const { container, queryByText } = render(
@@ -172,6 +166,59 @@ describe('UsersTab', () => {
     expect(queryByText('No disputes.')).toBeNull()
     expect(modalFor(container).textContent).not.toContain('filed')
     expect(modalFor(container).textContent).not.toContain('against')
+  })
+})
+
+describe('UsersTab - records and suspending', () => {
+  const record = { disputesFiled: 1, disputesAgainst: 2, reportsFiled: 0, reportsAgainst: 3, blockedBy: 3, isRepeat: true, suspendedAt: null, suspendedReason: null }
+  const report = { id: 'r1', kind: 'chat' as const, targetId: 't', reason: 'scam' as const, note: 'x', snapshot: {}, status: 'dismissed' as const, createdAt: '2026-12-01T12:00:00Z', adminReadAt: null, reporterId: 'u1', reporterName: 'Alex', reportedId: 'u2', reportedName: 'Sam', reportedSuspended: false }
+  const show = (over: Partial<typeof record> | Record<string, unknown> = {}, onSafetyChanged = vi.fn(), extra = {}) => render(
+    <UsersTab users={users.map(u => ({ ...u, ...extra }))} setUsers={vi.fn()} toggleAdmin={vi.fn()} disputeTally={disputeTally} enrichedDisputes={disputes} disputesLoaded
+      onDisputesChanged={onSafetyChanged} records={{ u2: { ...record, ...over } as any }} reports={[report]} />
+  )
+  beforeEach(() => { vi.mocked(setSuspended).mockClear() })
+
+  it('flags repeat trouble in the list', () => {
+    const { container } = show()
+    expect(rowFor(container, 'Sam').textContent).toContain('Repeat')
+    expect(rowFor(container, 'Alex').textContent).not.toContain('Repeat')
+  })
+
+  it('lists reports and blocks on the card', () => {
+    const { container } = show()
+    fireEvent.click(rowFor(container, 'Sam'))
+    const card = modalFor(container).textContent
+    expect(card).toContain('0 filed · 3 against')
+    expect(card).toContain('Alex reported Sam (chat): Scam or dishonest')
+    expect(card).toContain('Dismissed')
+    expect(card).toContain('Blocked by 3')
+  })
+
+  it('shows the real status, with the reason, and lifts it', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const changed = vi.fn()
+    const { container } = show({ suspendedAt: '2026-12-02T00:00:00Z', suspendedReason: 'Threats' }, changed)
+    expect(rowFor(container, 'Sam').textContent).toContain('● Suspended')
+    fireEvent.click(rowFor(container, 'Sam'))
+    expect(modalFor(container).textContent).toContain('Threats')
+    fireEvent.click(within(modalFor(container)).getByText('Lift suspension'))
+    await waitFor(() => expect(changed).toHaveBeenCalled())
+    expect(setSuspended).toHaveBeenCalledWith('u2', false, undefined)
+  })
+
+  it('asks for a reason to suspend', async () => {
+    vi.spyOn(window, 'prompt').mockReturnValue('Scams')
+    const { container } = show()
+    expect(rowFor(container, 'Sam').textContent).toContain('● Active')
+    fireEvent.click(rowFor(container, 'Sam'))
+    fireEvent.click(within(modalFor(container)).getByText('Suspend member'))
+    await waitFor(() => expect(setSuspended).toHaveBeenCalledWith('u2', true, 'Scams'))
+  })
+
+  it('does not offer to suspend an admin', () => {
+    const { container } = show({}, vi.fn(), { is_admin: true })
+    fireEvent.click(rowFor(container, 'Sam'))
+    expect(within(modalFor(container)).queryByText('Suspend member')).toBeNull()
   })
 })
 
