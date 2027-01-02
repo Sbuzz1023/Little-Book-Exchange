@@ -1,9 +1,12 @@
 'use client'
-import { settleDispute, setDisputeCounts } from '@/lib/actions/adminSafety'
+import { useState } from 'react'
+import { settleDispute, setDisputeCounts, setDisputeFault } from '@/lib/actions/adminSafety'
 import { DELETED_USER } from '@/lib/displayName'
 import type { DisputeOutcome, EnrichedDispute } from '@/lib/disputeEnrichment'
 import { AdminButton } from './AdminButton'
+import type { Fault } from '@/lib/faults'
 import ChatViewer from './ChatViewer'
+import FaultPicker from './FaultPicker'
 import { useAdminAction } from './useAdminAction'
 
 const OUTCOME: Record<DisputeOutcome, string> = {
@@ -39,14 +42,22 @@ export default function DisputeRow({
   onChanged: () => void
   onOpenChat?: (userId: string) => void
 }) {
-  const { busy, error, run } = useAdminAction(onChanged)
+  const { busy, error, setError, run } = useAdminAction(onChanged)
+  // What's picked but not saved yet; null falls back to what is saved.
+  const [draft, setDraft] = useState<{ fault: Fault | null; note: string } | null>(null)
+  const { fault, note } = draft ?? { fault: d.fault, note: d.faultNote }
+  const edit = (change: { fault?: Fault; note?: string }) => { setError(null); setDraft({ fault, note, ...change }) }
   const credits = `${d.bookCount} credit${d.bookCount === 1 ? '' : 's'}`
   // Credits are only undecided while the exchange is confirmed.
   const live = d.exchangeStatus === 'confirmed'
 
   function settle(outcome: DisputeOutcome, question: string) {
-    if (!window.confirm(question)) return
-    run(() => settleDispute(d.id, outcome))
+    // A dismissed dispute means nothing was wrong, unless they say otherwise.
+    const blamed = fault ?? (outcome === 'dismissed' ? 'none' : null)
+    if (!blamed) { setError('Choose who was at fault first.'); return }
+    const who = { buyer: d.buyerName, seller: d.sellerName, both: 'both', none: 'no one' }[blamed]
+    if (!window.confirm(`${question}\n\nAt fault: ${who}.`)) return
+    run(() => settleDispute(d.id, outcome, blamed, note), () => setDraft(null))
   }
 
   const framing = d.source === 'block' ? `Blocked during exchange · ${d.reporterName} blocked ${d.otherPartyName}`
@@ -71,11 +82,18 @@ export default function DisputeRow({
         </p>
       )}
       <ChatViewer conversationId={d.conversationId} names={{ [d.buyerId ?? '']: d.buyerName, [d.sellerId ?? '']: d.sellerName }} />
-      {error && <p className="font-bold text-[12px] mt-2" style={{ color: '#e11d48' }}>{error}</p>}
+      <FaultPicker buyerName={d.buyerName} sellerName={d.sellerName} fault={fault} note={note} disabled={busy}
+        onFault={f => edit({ fault: f })} onNote={n => edit({ note: n })} />
+      {d.status !== 'open' && draft && fault && (
+        <div className="mt-2">
+          <AdminButton color="#059669" disabled={busy} onClick={() => run(() => setDisputeFault(d.id, fault, note), () => setDraft(null))}>Save fault</AdminButton>
+        </div>
+      )}
+      {error && <p role="alert" className="font-bold text-[12px] mt-2" style={{ color: '#e11d48' }}>{error}</p>}
       {d.status !== 'open' && d.outcome !== 'dismissed' && (
         <label className="flex items-center gap-2 mt-3 font-bold text-[12px]" style={{ color: '#475569', cursor: 'pointer' }}>
           <input type="checkbox" checked={!d.counts} disabled={busy} onChange={() => run(() => setDisputeCounts(d.id, !d.counts))} />
-          Doesn&apos;t count
+          Don&apos;t count this as a complaint
         </label>
       )}
       <div className="flex flex-wrap gap-2 mt-3">

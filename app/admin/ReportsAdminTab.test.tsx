@@ -1,11 +1,11 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import ReportsAdminTab from './ReportsAdminTab'
-import { closeReport, markReportsRead, setSuspended, takeDownListing } from '@/lib/actions/adminSafety'
+import { changeReportResult, closeReport, markReportsRead, setSuspended, takeDownListing } from '@/lib/actions/adminSafety'
 import { adminDeleteReview } from '@/lib/actions/reviews'
 import type { AdminReport } from '@/lib/reports/types'
 
-vi.mock('@/lib/actions/adminSafety', () => ({ closeReport: vi.fn(), markReportsRead: vi.fn(), setSuspended: vi.fn(), takeDownListing: vi.fn() }))
+vi.mock('@/lib/actions/adminSafety', () => ({ changeReportResult: vi.fn(), closeReport: vi.fn(), markReportsRead: vi.fn(), setSuspended: vi.fn(), takeDownListing: vi.fn() }))
 vi.mock('@/lib/actions/reviews', () => ({ adminDeleteReview: vi.fn() }))
 
 const report = (over: Partial<AdminReport> = {}): AdminReport => ({
@@ -123,6 +123,15 @@ describe('actions', () => {
     press('Dismiss')
     await waitFor(() => expect(closeReport).toHaveBeenCalledWith('r1', 'dismissed'))
   })
+
+  it.each([['actioned', 'Change to dismissed', 'dismissed'], ['dismissed', 'Change to action taken', 'actioned']] as const)(
+    'lets a closed report be changed (%s)', async (status, label, to) => {
+      vi.mocked(changeReportResult).mockResolvedValue({ ok: true })
+      show([report({ status })])
+      press('History')
+      press(label)
+      await waitFor(() => expect(changeReportResult).toHaveBeenCalledWith('r1', to))
+    })
 
   it('cannot message or suspend a deleted member', () => {
     const { container } = show([report({ reportedName: 'Deleted user' })])

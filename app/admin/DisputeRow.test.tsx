@@ -1,13 +1,14 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import DisputeRow from './DisputeRow'
-import { settleDispute, setDisputeCounts } from '@/lib/actions/adminSafety'
+import { settleDispute, setDisputeCounts, setDisputeFault } from '@/lib/actions/adminSafety'
 import { makeDispute } from './disputeFixture'
 
-vi.mock('@/lib/actions/adminSafety', () => ({ settleDispute: vi.fn(), setDisputeCounts: vi.fn() }))
+vi.mock('@/lib/actions/adminSafety', () => ({ settleDispute: vi.fn(), setDisputeCounts: vi.fn(), setDisputeFault: vi.fn() }))
 
 const show = (over: Parameters<typeof makeDispute>[0] = {}, props: Partial<React.ComponentProps<typeof DisputeRow>> = {}) =>
   render(<DisputeRow dispute={makeDispute(over)} context="admin-tab" onChanged={vi.fn()} {...props} />)
+const blame = (name: string) => fireEvent.click(screen.getByRole('radio', { name }))
 const buttons = () => screen.queryAllByRole('button').map(b => b.textContent)
 const settled = { status: 'resolved' as const, resolvedAt: '2026-08-02T00:00:00.000Z' }
 
@@ -15,6 +16,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(settleDispute).mockResolvedValue({ ok: true })
   vi.mocked(setDisputeCounts).mockResolvedValue({ ok: true })
+  vi.mocked(setDisputeFault).mockResolvedValue({ ok: true })
   vi.spyOn(window, 'confirm').mockReturnValue(true)
 })
 
@@ -26,15 +28,17 @@ describe('settling', () => {
   ])('%s asks first, naming both people and the credits', async (label, outcome, question) => {
     const onChanged = vi.fn()
     show({}, { onChanged })
+    blame('Sam (seller)')
     fireEvent.click(screen.getByRole('button', { name: label }))
     expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(question)
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
-    expect(settleDispute).toHaveBeenCalledWith('d1', outcome)
+    expect(settleDispute).toHaveBeenCalledWith('d1', outcome, 'seller', '')
   })
 
   it('says one credit for one book, and does nothing when declined', () => {
     vi.mocked(window.confirm).mockReturnValue(false)
     show({ bookCount: 1 })
+    blame('No one')
     fireEvent.click(screen.getByRole('button', { name: 'Complete: pay the seller' }))
     expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/^Pay Sam 1 credit from Alex\?/)
     expect(settleDispute).not.toHaveBeenCalled()
@@ -55,8 +59,9 @@ describe('settling', () => {
   it('offers only Close and Dismiss when no credits are undecided', async () => {
     show({ exchangeStatus: 'completed' })
     expect(buttons()).toEqual(['View chat', 'Close', 'Dismiss'])
+    blame('No one')
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-    await waitFor(() => expect(settleDispute).toHaveBeenCalledWith('d1', 'closed'))
+    await waitFor(() => expect(settleDispute).toHaveBeenCalledWith('d1', 'closed', 'none', ''))
   })
 
   it.each([
@@ -84,14 +89,14 @@ describe('what it shows', () => {
     const { container } = show(over)
     expect(container.textContent).toContain(label)
     expect(buttons()).toEqual(['View chat'])
-    fireEvent.click(screen.getByLabelText("Doesn't count"))
+    fireEvent.click(screen.getByLabelText("Don't count this as a complaint"))
     await waitFor(() => expect(setDisputeCounts).toHaveBeenCalledWith('d1', false))
   })
 
   it('has no switch on a dismissed one, which never counts', () => {
     const { container } = show({ ...settled, outcome: 'dismissed', counts: false })
     expect(container.textContent).toContain('Dismissed')
-    expect(screen.queryByLabelText("Doesn't count")).toBeNull()
+    expect(screen.queryByLabelText("Don't count this as a complaint")).toBeNull()
   })
 
   it('says who blocked whom, or who was suspended', () => {
@@ -126,4 +131,41 @@ it('offers the chat on open and settled disputes', () => {
   expect(buttons()).toContain('View chat')
   show(settled)
   expect(buttons().filter(b => b === 'View chat')).toHaveLength(2)
+})
+
+describe('who was at fault', () => {
+  it('must be chosen before settling, and the question repeats it', async () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'Complete: pay the seller' }))
+    expect(await screen.findByText('Choose who was at fault first.')).toBeInTheDocument()
+    expect(settleDispute).not.toHaveBeenCalled()
+    blame('Both')
+    fireEvent.change(screen.getByLabelText('Private note'), { target: { value: 'Neither replied' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Complete: pay the seller' }))
+    expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/At fault: both\./)
+    await waitFor(() => expect(settleDispute).toHaveBeenCalledWith('d1', 'completed', 'both', 'Neither replied'))
+  })
+
+  it('means no one when a dispute is dismissed without choosing', async () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(settleDispute).toHaveBeenCalledWith('d1', 'dismissed', 'none', ''))
+  })
+
+  it('can be added to an old dispute or changed later', async () => {
+    const onChanged = vi.fn()
+    show({ ...settled, fault: 'seller', faultNote: 'No book' }, { onChanged })
+    expect(screen.getByRole('radio', { name: 'Sam (seller)' })).toBeChecked()
+    expect(screen.getByLabelText('Private note')).toHaveValue('No book')
+    expect(screen.queryByRole('button', { name: 'Save fault' })).toBeNull()
+    blame('Alex (buyer)')
+    fireEvent.click(screen.getByRole('button', { name: 'Save fault' }))
+    await waitFor(() => expect(setDisputeFault).toHaveBeenCalledWith('d1', 'buyer', 'No book'))
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+  })
+
+  it('shows an undecided old dispute with nothing chosen', () => {
+    show(settled)
+    for (const r of screen.getAllByRole('radio')) expect(r).not.toBeChecked()
+  })
 })
