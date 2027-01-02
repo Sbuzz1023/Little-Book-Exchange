@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { availableCredits, creditShortfall } from './creditCheck'
+import { availableCredits, creditShortfall, withBooks } from './creditCheck'
 
 type Req = { exchange_status: string; listings: { status: string; book_count: number | null } | null }
 const req = (exchange_status: string, status: string, book_count: number | null = 1): Req =>
@@ -57,5 +57,19 @@ describe('creditShortfall', () => {
   it('counts held credits by book count, not by number of requests', () => {
     expect(creditShortfall(8, [req('requested', 'pending', 7)], 2))
       .toEqual({ reason: 'pending', balance: 8, held: 7, pendingCount: 1, cost: 2 })
+  })
+})
+
+describe('withBooks', () => {
+  it('counts credits held by a book that is now hidden', () => {
+    const rows = withBooks(
+      [{ listing_id: 'a', exchange_status: 'confirmed' }, { listing_id: 'gone', exchange_status: 'requested' }],
+      [{ id: 'a', status: 'sold', book_count: 3 }],
+    )
+    expect(rows).toEqual([
+      { exchange_status: 'confirmed', listings: { status: 'sold', book_count: 3 } },
+      { exchange_status: 'requested', listings: null },
+    ])
+    expect(creditShortfall(3, rows, 1)).toMatchObject({ reason: 'pending', held: 3 })
   })
 })

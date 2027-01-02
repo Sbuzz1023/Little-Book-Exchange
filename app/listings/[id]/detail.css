@@ -134,3 +134,5 @@
 .home-v2 .ld-modal-text strong { color: var(--ink); }
 .home-v2 .ld-modal-actions { display: flex; flex-direction: column; gap: 10px; }
 .home-v2 .ld-modal-actions .btn { justify-content: center; width: 100%; }
+
+.home-v2 .ld-safety { margin-top: 16px; text-align: right; }

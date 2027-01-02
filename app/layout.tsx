@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import './globals.css'
 import Nav from '@/components/Nav'
 import Footer from '@/components/Footer'
+import SuspendedBanner from '@/components/SuspendedBanner'
 import ScrollToTop from '@/components/ScrollToTop'
 import { cookies } from 'next/headers'
 import { dashboardAlertTotal } from '@/lib/notifications'
@@ -23,6 +24,7 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   let userName: string | null = null
   let isAdmin = false
+  let suspended = false
   let unreadCount = 0
   let credits: number | null = null
   let unseenCredits: UnseenCredit[] = []
@@ -40,10 +42,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       const { data: { user } } = await supabase.auth.getUser()
       if (user) {
         const { data: p } = await supabase.rpc('get_my_profile')
-          .maybeSingle<{ username: string | null; is_admin: boolean; onboarding_bonus_claimed: boolean; credits: number }>()
+          .maybeSingle<{ username: string | null; is_admin: boolean; onboarding_bonus_claimed: boolean; credits: number; suspended_at: string | null }>()
         userName = p?.username ?? user.email ?? 'Me'
         isAdmin = p?.is_admin === true
         credits = p?.credits ?? null
+        suspended = !!p?.suspended_at
         // Credit changes the user hasn't seen animate in the nav (CreditCoinShow).
         if (credits != null) unseenCredits = await fetchUnseenCredits(supabase, user.id)
         const { count } = await supabase
@@ -63,6 +66,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body className="bg-cream min-h-screen flex flex-col">
         <ScrollToTop />
         <Nav userName={userName} isAdmin={isAdmin} unreadCount={unreadCount} credits={credits} unseenCredits={unseenCredits} />
+        {suspended && <SuspendedBanner />}
         <main className="flex-1">{children}</main>
         <Footer />
       </body>

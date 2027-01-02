@@ -1,5 +1,7 @@
 'use client'
 
+import type { CancelReason } from '@/lib/cancelledMessage'
+import BlockedMembers, { type BlockedMember } from './BlockedMembers'
 import { useState, useEffect, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { isDashboardTab } from '@/lib/dashboardTab'
@@ -78,6 +80,11 @@ type Exchange = {
   buyer_picked_up_at?: string | null
   completion_type?: string | null
   hasOpenDispute?: boolean
+  cancel_reason?: CancelReason | null
+  pickup_clock_at?: string | null
+  closedReason?: 'you_blocked' | 'unavailable' | null
+  settledByTeam?: boolean
+  bookVisible?: boolean
   sellerRating: { average: number; count: number } | null
   reviewed: boolean
   listings: {
@@ -151,6 +158,7 @@ type Props = {
   error?: string | null
   // Their verified phone already earned the welcome credit on another account.
   bonusPhoneUsed?: boolean
+  blockedMembers?: BlockedMember[]
   isDemo: boolean
   initialConversationId?: string | null
   unreadCounts: { total: number; exchanges: number; tbr: number; messages: number }
@@ -214,7 +222,7 @@ function LeafGlyph() {
   )
 }
 
-export default function DashboardClient({ profile, listings, exchanges, savedListings, tbrEntries, transactions, updateAction, updateListingStatus, markPickedUp, fileDispute, hideExchangeHistory, submitReview, confirmExchange, denyPurchase, cancelPurchase, removeSavedListing, moveSavedListingToTbr, addTbrEntry, removeTbrEntry, success, defaultTab, queryError, tbrError, error, bonusPhoneUsed = false, isDemo, initialConversationId, unreadCounts, unreadEntityIds, resendEmailConfirmation, sendPhoneOtp, verifyPhoneOtp }: Props) {
+export default function DashboardClient({ profile, listings, exchanges, savedListings, tbrEntries, transactions, updateAction, updateListingStatus, markPickedUp, fileDispute, hideExchangeHistory, submitReview, confirmExchange, denyPurchase, cancelPurchase, removeSavedListing, moveSavedListingToTbr, addTbrEntry, removeTbrEntry, success, defaultTab, queryError, tbrError, error, bonusPhoneUsed = false, blockedMembers = [], isDemo, initialConversationId, unreadCounts, unreadEntityIds, resendEmailConfirmation, sendPhoneOtp, verifyPhoneOtp }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>(defaultTab ?? 'listings')
   // A link to /profile?tab=… while already on the Dashboard (e.g. the nav's
   // credits pill → Wallet) keeps this component mounted, so follow the URL's
@@ -497,6 +505,7 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
               sellerPickedUpAt: ex.seller_picked_up_at ?? null,
               buyerPickedUpAt: ex.buyer_picked_up_at ?? null,
               hasOpenDispute: !!ex.hasOpenDispute,
+              pickupClockAt: ex.pickup_clock_at ?? null,
             })
 
             // Buyer-only: a Directions link to the confirmed pickup address. Uses the
@@ -1303,6 +1312,7 @@ export default function DashboardClient({ profile, listings, exchanges, savedLis
               verifyPhoneOtp={verifyPhoneOtp}
               onPhoneVerified={() => router.refresh()}
             />
+            <BlockedMembers members={blockedMembers} />
             <div style={{ borderTop: '1px dashed #E7DCCB', paddingTop: 16 }}>
               <form action="/auth/signout">
                 <button className="font-bold text-sm hover:text-red-400 transition-colors"

@@ -1,5 +1,6 @@
 'use client'
 
+import { useRefusal } from './useRefusal'
 import { useState } from 'react'
 // useFormStatus ships in the React canary build that Next's App Router bundles; the stable
 // @types/react-dom 18 only declares it in canary.d.ts, hence the reference below.
@@ -30,7 +31,7 @@ const GENRES = [
 
 type Props = {
   city?: string
-  action: (formData: FormData) => Promise<void>
+  action: (formData: FormData) => Promise<{ error: string } | void>
   error?: string
   initialValues?: {
     title: string
@@ -180,6 +181,9 @@ export default function PostForm({ city, action, error, initialValues, submitLab
     initialValues?.books?.map(b => ({ ...b, ol_work_key: b.ol_work_key ?? '', cover_url: b.cover_url ?? null, authorQuery: '' })) ?? []
   )
 
+  const { refusal, submit } = useRefusal(action)
+  const shownError = refusal ?? error
+
   const MAX_BUNDLE_BOOKS = 20
 
   function selectBook(book: BookSuggestion) {
@@ -247,7 +251,7 @@ export default function PostForm({ city, action, error, initialValues, submitLab
   }
 
   return (
-    <form action={action}>
+    <form action={submit}>
       <input type="hidden" name="genre" value={genre} />
       <input type="hidden" name="format" value={format} />
       <input type="hidden" name="price" value="1" />
@@ -515,7 +519,7 @@ export default function PostForm({ city, action, error, initialValues, submitLab
           </p>
         </div>
 
-        {error && <div className="pf-error-box">{error}</div>}
+        {shownError && <div className="pf-error-box" role="alert">{shownError}</div>}
 
         {!canSubmit && (
           <p className="pf-blocked-msg">

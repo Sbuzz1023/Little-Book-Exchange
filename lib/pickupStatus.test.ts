@@ -26,6 +26,11 @@ describe('pickupState', () => {
     expect(pickupState({ ...base, role: 'buyer', sellerPickedUpAt: '2026-08-01T00:00:00.000Z' })).toEqual({ kind: 'can_confirm' })
   })
 
+  it('counts the 48 hours from the restarted clock after a dispute was dismissed', () => {
+    expect(pickupState({ ...base, role: 'seller', sellerPickedUpAt: '2026-08-01T00:00:00.000Z', pickupClockAt: '2026-08-10T00:00:00.000Z' }))
+      .toEqual({ kind: 'waiting', deadline: '2026-08-12T00:00:00.000Z' })
+  })
+
   it('returns waiting with a deadline 48 hours after the confirming party own timestamp', () => {
     const result = pickupState({ ...base, role: 'seller', sellerPickedUpAt: '2026-08-01T00:00:00.000Z' })
     expect(result).toEqual({ kind: 'waiting', deadline: '2026-08-03T00:00:00.000Z' })

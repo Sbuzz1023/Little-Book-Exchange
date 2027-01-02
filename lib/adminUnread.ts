@@ -18,3 +18,8 @@ export function hasUnreadMessage(
 export function isDisputeUnread(status: DisputeStatus, adminReadAt: string | null): boolean {
   return status === 'open' && adminReadAt === null
 }
+
+// Same rule for reports: closed ones are archived.
+export function isReportUnread(status: string, adminReadAt: string | null): boolean {
+  return status === 'open' && adminReadAt === null
+}

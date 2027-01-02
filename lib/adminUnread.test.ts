@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { hasUnreadMessage, isDisputeUnread } from './adminUnread'
+import { hasUnreadMessage, isDisputeUnread, isReportUnread } from './adminUnread'
 
 describe('hasUnreadMessage', () => {
   const adminId = 'admin-1'
@@ -54,5 +54,13 @@ describe('isDisputeUnread', () => {
 
   it('is never unread once closed as unresolved, regardless of read state', () => {
     expect(isDisputeUnread('unresolved', null)).toBe(false)
+  })
+})
+
+describe('isReportUnread', () => {
+  it('is only an open report nobody has looked at', () => {
+    expect(isReportUnread('open', null)).toBe(true)
+    expect(isReportUnread('open', '2026-12-01')).toBe(false)
+    expect(isReportUnread('dismissed', null)).toBe(false)
   })
 })

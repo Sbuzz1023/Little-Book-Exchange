@@ -1,10 +1,32 @@
 'use client'
-import { useState } from 'react'
-import { adminSetDisputeStatus, adminDeleteDispute } from '@/lib/actions/admin'
-import type { EnrichedDispute } from '@/lib/disputeEnrichment'
+import { settleDispute, setDisputeCounts } from '@/lib/actions/adminSafety'
+import { DELETED_USER } from '@/lib/displayName'
+import type { DisputeOutcome, EnrichedDispute } from '@/lib/disputeEnrichment'
+import { AdminButton } from './AdminButton'
+import { useAdminAction } from './useAdminAction'
+
+const OUTCOME: Record<DisputeOutcome, string> = {
+  completed: 'Completed: seller paid',
+  cancelled: 'Cancelled: credits released',
+  dismissed: 'Dismissed',
+  closed: 'Closed',
+}
+
+// Disputes settled before outcomes existed keep their old label.
+function statusLabel(d: EnrichedDispute): string {
+  if (d.status === 'open') return 'Open'
+  if (d.outcome) return OUTCOME[d.outcome]
+  return d.status === 'resolved' ? 'Resolved' : 'Unresolved'
+}
+
+function pickupLine(d: EnrichedDispute): string {
+  const side = (name: string, role: string, at: string | null) =>
+    `${name} (${role}) ${at ? new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : 'not marked'}`
+  return `Picked up: ${side(d.buyerName, 'buyer', d.buyerPickedUpAt)} · ${side(d.sellerName, 'seller', d.sellerPickedUpAt)}`
+}
 
 export default function DisputeRow({
-  dispute,
+  dispute: d,
   context,
   cardUserId,
   onChanged,
@@ -16,80 +38,77 @@ export default function DisputeRow({
   onChanged: () => void
   onOpenChat?: (userId: string) => void
 }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error, run } = useAdminAction(onChanged)
+  const credits = `${d.bookCount} credit${d.bookCount === 1 ? '' : 's'}`
+  // Credits are only undecided while the exchange is confirmed.
+  const live = d.exchangeStatus === 'confirmed'
 
-  async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
-    setBusy(true)
-    setError(null)
-    try {
-      const result = await action()
-      if (!result.ok) {
-        setError(result.error ?? 'Something went wrong.')
-        return
-      }
-      onChanged()
-    } catch (err) {
-      setError('Something went wrong.')
-    } finally {
-      setBusy(false)
-    }
+  function settle(outcome: DisputeOutcome, question: string) {
+    if (!window.confirm(question)) return
+    run(() => settleDispute(d.id, outcome))
   }
 
-  function handleDelete() {
-    if (!window.confirm('Permanently delete this dispute? This cannot be undone.')) return
-    run(() => adminDeleteDispute(dispute.id))
-  }
+  const framing = d.source === 'block' ? `Blocked during exchange · ${d.reporterName} blocked ${d.otherPartyName}`
+    : d.source === 'suspend' ? `Member suspended · ${d.otherPartyName}`
+    : context === 'admin-tab' ? `Reported by ${d.reporterName} against ${d.otherPartyName}`
+    : d.reporterId === cardUserId ? 'Filed by this user' : 'Filed against this user'
 
-  const framing = context === 'admin-tab'
-    ? `Reported by ${dispute.reporterName} against ${dispute.otherPartyName}`
-    : dispute.reporterId === cardUserId ? 'Filed by this user' : 'Filed against this user'
-
-  const statusLabel = dispute.status === 'open' ? 'Open' : dispute.status === 'resolved' ? 'Resolved' : 'Unresolved'
-  const statusColor = dispute.status === 'open' ? '#dc2626' : dispute.status === 'resolved' ? '#059669' : '#f59e0b'
+  const statusColor = d.status === 'open' ? '#dc2626' : d.status === 'unresolved' ? '#f59e0b' : '#059669'
 
   return (
     <div style={{ background: '#fff', border: '2px solid #fecdd3', borderRadius: 16, padding: 16 }}>
-      <p className="font-black text-[14px]">{dispute.bookTitle}</p>
-      <p className="font-semibold text-[12px]" style={{ color: '#aaa' }}>
-        {framing} · Filed {new Date(dispute.createdAt).toLocaleDateString()} ·{' '}
-        <span style={{ color: statusColor }}>{statusLabel}</span>
+      <p className="font-black text-[14px]">{d.bookTitle}</p>
+      <p className="font-semibold text-[12px]" style={{ color: '#64748b' }}>
+        {framing} · Filed {new Date(d.createdAt).toLocaleDateString()} ·{' '}
+        <span style={{ color: statusColor }}>{statusLabel(d)}</span>
       </p>
-      <p className="font-semibold text-[13px] mt-2" style={{ color: '#444' }}>{dispute.message}</p>
+      <p className="font-semibold text-[12px]" style={{ color: '#64748b' }}>{credits} · {pickupLine(d)}</p>
+      <p className="font-semibold text-[13px] mt-2" style={{ color: '#444' }}>{d.message}</p>
+      {d.status === 'open' && live && d.stuckBecause.length > 0 && (
+        <p className="font-bold text-[12px] mt-2" style={{ color: '#b45309' }}>
+          They can&apos;t finish this exchange: {d.stuckBecause.join(' · ')}
+        </p>
+      )}
       {error && <p className="font-bold text-[12px] mt-2" style={{ color: '#e11d48' }}>{error}</p>}
-      <div className="flex gap-2 mt-3">
-        {dispute.status === 'open' && (
+      {d.status !== 'open' && d.outcome !== 'dismissed' && (
+        <label className="flex items-center gap-2 mt-3 font-bold text-[12px]" style={{ color: '#475569', cursor: 'pointer' }}>
+          <input type="checkbox" checked={!d.counts} disabled={busy} onChange={() => run(() => setDisputeCounts(d.id, !d.counts))} />
+          Doesn&apos;t count
+        </label>
+      )}
+      <div className="flex flex-wrap gap-2 mt-3">
+        {d.status === 'open' && live && (
           <>
-            <button type="button" disabled={busy} onClick={() => run(() => adminSetDisputeStatus(dispute.id, 'resolved'))}
-              className="font-extrabold text-[12px] text-white"
-              style={{ background: '#059669', padding: '7px 18px', borderRadius: 999, border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
-              ✓ Resolve
-            </button>
-            <button type="button" disabled={busy} onClick={() => run(() => adminSetDisputeStatus(dispute.id, 'unresolved'))}
-              className="font-extrabold text-[12px] text-white"
-              style={{ background: '#f59e0b', padding: '7px 18px', borderRadius: 999, border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
-              ✕ Unresolved
-            </button>
+            <AdminButton color="#059669" disabled={busy}
+              onClick={() => settle('completed', `Pay ${d.sellerName} ${credits} from ${d.buyerName}? The exchange will be marked complete. This can't be undone.`)}>
+              Complete: pay the seller
+            </AdminButton>
+            <AdminButton color="#dc2626" disabled={busy}
+              onClick={() => settle('cancelled', `Release ${d.buyerName}'s ${credits} and cancel the exchange with ${d.sellerName}? The book goes back to ${d.sellerName}, paused. This can't be undone.`)}>
+              Cancel: release the buyer&apos;s credits
+            </AdminButton>
           </>
         )}
-        <button type="button" disabled={busy} onClick={handleDelete}
-          className="font-extrabold text-[12px] text-white"
-          style={{ background: '#dc2626', padding: '7px 18px', borderRadius: 999, border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
-          🗑️ Delete
-        </button>
-        {onOpenChat && dispute.buyerId && (
-          <button type="button" onClick={() => onOpenChat(dispute.buyerId!)}
-            className="font-extrabold text-[12px] text-white"
-            style={{ background: '#0ea5e9', padding: '7px 18px', borderRadius: 999, border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
-            💬 Message buyer
-          </button>
+        {d.status === 'open' && !live && (
+          <AdminButton color="#059669" disabled={busy}
+            onClick={() => settle('closed', `Close this dispute between ${d.buyerName} and ${d.sellerName}? No credits will move.`)}>
+            Close
+          </AdminButton>
         )}
-        {onOpenChat && dispute.sellerId && (
-          <button type="button" onClick={() => onOpenChat(dispute.sellerId!)}
-            className="font-extrabold text-[12px] text-white"
-            style={{ background: '#0ea5e9', padding: '7px 18px', borderRadius: 999, border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
-            💬 Message seller
-          </button>
+        {d.status === 'open' && d.canDismiss && (
+          <AdminButton color="#64748b" disabled={busy}
+            onClick={() => settle('dismissed', !live
+              ? `Dismiss this dispute between ${d.buyerName} and ${d.sellerName}? It won't count against anyone. No credits will move.`
+              : `Dismiss this dispute? The exchange between ${d.buyerName} and ${d.sellerName} for ${credits} carries on.${
+                  d.buyerPickedUpAt && d.sellerPickedUpAt ? ` Both marked pickup, so it will complete and pay ${d.sellerName} ${credits}.` : ''}`)}>
+            Dismiss
+          </AdminButton>
+        )}
+        {onOpenChat && d.buyerId && d.buyerName !== DELETED_USER && (
+          <AdminButton color="#0ea5e9" onClick={() => onOpenChat(d.buyerId!)}>💬 Message buyer</AdminButton>
+        )}
+        {onOpenChat && d.sellerId && d.sellerName !== DELETED_USER && (
+          <AdminButton color="#0ea5e9" onClick={() => onOpenChat(d.sellerId!)}>💬 Message seller</AdminButton>
         )}
       </div>
     </div>

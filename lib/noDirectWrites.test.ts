@@ -7,8 +7,8 @@ import { join } from 'node:path'
 // leftover direct write in website code would silently do nothing. Admin
 // code (app/admin, lib/actions/admin*, emailAdmin) and service-role code
 // are allowed.
-const LOCKED = ['conversations', 'listings', 'listing_books', 'disputes']
-const ALLOWED = [/app[\\/]admin[\\/]/, /lib[\\/]actions[\\/](admin|emailAdmin)\.ts$/, /lib[\\/]disputes[\\/]notifyAdmins\.ts$/, /app[\\/]api[\\/]cron[\\/]/]
+const LOCKED = ['conversations', 'listings', 'listing_books', 'disputes', 'reports', 'member_blocks', 'suspensions']
+const ALLOWED = [/app[\\/]admin[\\/]/, /lib[\\/]actions[\\/](admin|adminSafety|emailAdmin)\.ts$/, /lib[\\/](disputes|reports)[\\/]notifyAdmins\.ts$/, /app[\\/]api[\\/]cron[\\/]/]
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

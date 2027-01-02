@@ -223,3 +223,17 @@ describe('HistorySection — the other member deleted their account', () => {
     expect(container.querySelector('a[href^="/sellers/"]')).toBeNull()
   })
 })
+
+describe('HistorySection — why it ended', () => {
+  const show = (over: Partial<HistoryExchange>) =>
+    render(<HistorySection exchanges={[{ ...baseExchange, ...over }]} userId="me" hideExchangeHistory={vi.fn()} submitReview={vi.fn()} />).container.textContent
+
+  it('uses the reason for a cancelled exchange', () => {
+    expect(show({ exchange_status: 'cancelled', cancel_reason: 'buyer' })).toContain('You cancelled this request.')
+    expect(show({ exchange_status: 'cancelled', cancel_reason: 'admin' })).toContain('Our team reviewed this exchange and cancelled it.')
+  })
+  it('says when our team settled it', () => {
+    expect(show({ settledByTeam: true })).toContain('Our team settled this exchange.')
+    expect(show({})).not.toContain('Our team settled')
+  })
+})

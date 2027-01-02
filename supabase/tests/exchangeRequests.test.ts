@@ -130,3 +130,17 @@ describe('cancel_request', () => {
     expect(await listingStatus(listing)).toBe('pending')
   })
 })
+
+describe('cancel_request keeps evidence', () => {
+  it.each(['message', 'dispute'])('keeps a cancelled request when there is a %s', async (kind) => {
+    const [seller, buyer] = [await createUser(db), await createUser(db, { credits: 3 })]
+    const listing = await seedListing(db, seller)
+    const { id } = await call<{ id: string }>(db, buyer, 'request_book($1)', [listing])
+    if (kind === 'message') await asUser(db, buyer, `insert into messages (conversation_id, sender_id, body) values ($1, $2, 'rude')`, [id, buyer])
+    else await call(db, seller, `file_dispute($1, 'rude')`, [id])
+    expect(await call(db, buyer, 'cancel_request($1)', [id])).toBe('ok')
+    const { rows } = await db.query('select exchange_status, cancel_reason from conversations where id = $1', [id])
+    expect(rows).toEqual([{ exchange_status: 'cancelled', cancel_reason: 'buyer' }])
+    expect((await db.query<{ status: string }>('select status from listings where id = $1', [listing])).rows[0].status).toBe('active')
+  })
+})

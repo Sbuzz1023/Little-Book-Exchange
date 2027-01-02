@@ -1,147 +1,122 @@
-import { render, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import DisputeRow from './DisputeRow'
-import { adminSetDisputeStatus, adminDeleteDispute } from '@/lib/actions/admin'
-import type { EnrichedDispute } from '@/lib/disputeEnrichment'
+import { settleDispute, setDisputeCounts } from '@/lib/actions/adminSafety'
+import { makeDispute } from './disputeFixture'
 
-vi.mock('@/lib/actions/admin', () => ({
-  adminSetDisputeStatus: vi.fn(),
-  adminDeleteDispute: vi.fn(),
-}))
+vi.mock('@/lib/actions/adminSafety', () => ({ settleDispute: vi.fn(), setDisputeCounts: vi.fn() }))
 
-const openDispute: EnrichedDispute = {
-  id: 'd1', conversationId: 'c1', message: 'Book never showed up', status: 'open',
-  createdAt: '2026-08-01T00:00:00.000Z', resolvedAt: null, adminReadAt: null,
-  reporterId: 'u1', reporterName: 'Alex', otherPartyId: 'u2', buyerId: 'u1', sellerId: 'u2', otherPartyName: 'Sam', bookTitle: 'Dune',
-}
-const resolvedDispute: EnrichedDispute = { ...openDispute, id: 'd2', status: 'resolved', resolvedAt: '2026-08-02T00:00:00.000Z' }
-const unresolvedDispute: EnrichedDispute = { ...openDispute, id: 'd3', status: 'unresolved', resolvedAt: '2026-08-02T00:00:00.000Z' }
+const show = (over: Parameters<typeof makeDispute>[0] = {}, props: Partial<React.ComponentProps<typeof DisputeRow>> = {}) =>
+  render(<DisputeRow dispute={makeDispute(over)} context="admin-tab" onChanged={vi.fn()} {...props} />)
+const buttons = () => screen.queryAllByRole('button').map(b => b.textContent)
+const settled = { status: 'resolved' as const, resolvedAt: '2026-08-02T00:00:00.000Z' }
 
-describe('DisputeRow', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    vi.mocked(adminSetDisputeStatus).mockResolvedValue({ ok: true })
-    vi.mocked(adminDeleteDispute).mockResolvedValue({ ok: true })
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
-  })
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.mocked(settleDispute).mockResolvedValue({ ok: true })
+  vi.mocked(setDisputeCounts).mockResolvedValue({ ok: true })
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+})
 
-  it('shows Resolve for an open dispute and calls the action on click', async () => {
+describe('settling', () => {
+  it.each([
+    ['Complete: pay the seller', 'completed', /^Pay Sam 3 credits from Alex\?/],
+    ["Cancel: release the buyer's credits", 'cancelled', /^Release Alex's 3 credits and cancel the exchange with Sam\?/],
+    ['Dismiss', 'dismissed', /^Dismiss this dispute\? The exchange between Alex and Sam for 3 credits carries on\./],
+  ])('%s asks first, naming both people and the credits', async (label, outcome, question) => {
     const onChanged = vi.fn()
-    const { getByText } = render(<DisputeRow dispute={openDispute} context="admin-tab" onChanged={onChanged} />)
-    fireEvent.click(getByText('✓ Resolve'))
-    await waitFor(() => expect(adminSetDisputeStatus).toHaveBeenCalledWith('d1', 'resolved'))
+    show({}, { onChanged })
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(question)
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(settleDispute).toHaveBeenCalledWith('d1', outcome)
   })
 
-  it('shows both Resolve and Unresolved on an open dispute, and clicking Unresolved calls the action', async () => {
+  it('says one credit for one book, and does nothing when declined', () => {
+    vi.mocked(window.confirm).mockReturnValue(false)
+    show({ bookCount: 1 })
+    fireEvent.click(screen.getByRole('button', { name: 'Complete: pay the seller' }))
+    expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/^Pay Sam 1 credit from Alex\?/)
+    expect(settleDispute).not.toHaveBeenCalled()
+  })
+
+  it('warns that dismissing pays the seller when both marked pickup', () => {
+    show({ buyerPickedUpAt: '2026-08-01T00:00:00Z', sellerPickedUpAt: '2026-08-01T00:00:00Z' })
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/Both marked pickup, so it will complete and pay Sam 3 credits\./)
+  })
+
+  it('leaves out Dismiss when they cannot finish, and says why', () => {
+    const { container } = show({ canDismiss: false, stuckBecause: ['Alex blocked Sam', 'Sam is suspended'] })
+    expect(buttons()).toEqual(['Complete: pay the seller', "Cancel: release the buyer's credits"])
+    expect(container.textContent).toContain('Alex blocked Sam · Sam is suspended')
+  })
+
+  it('offers only Close and Dismiss when no credits are undecided', async () => {
+    show({ exchangeStatus: 'completed' })
+    expect(buttons()).toEqual(['Close', 'Dismiss'])
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(settleDispute).toHaveBeenCalledWith('d1', 'closed'))
+  })
+
+  it.each([
+    ['refused', () => vi.mocked(settleDispute).mockResolvedValue({ ok: false, error: 'Already settled.' }), 'Already settled.'],
+    ['lost connection', () => vi.mocked(settleDispute).mockRejectedValue(new Error('x')), 'Something went wrong.'],
+  ])('shows an error and can be tried again (%s)', async (_n, setup, text) => {
+    setup()
     const onChanged = vi.fn()
-    const { getByText } = render(<DisputeRow dispute={openDispute} context="admin-tab" onChanged={onChanged} />)
-    expect(getByText('✓ Resolve')).toBeTruthy()
-    fireEvent.click(getByText('✕ Unresolved'))
-    await waitFor(() => expect(adminSetDisputeStatus).toHaveBeenCalledWith('d1', 'unresolved'))
-    await waitFor(() => expect(onChanged).toHaveBeenCalled())
-  })
-
-  it('shows no Resolve/Unresolved buttons on an already-resolved dispute — one-way archive', () => {
-    const { queryByText } = render(<DisputeRow dispute={resolvedDispute} context="admin-tab" onChanged={vi.fn()} />)
-    expect(queryByText('✓ Resolve')).toBeNull()
-    expect(queryByText('✕ Unresolved')).toBeNull()
-  })
-
-  it('shows no Resolve/Unresolved buttons on an already-unresolved dispute — one-way archive', () => {
-    const { queryByText } = render(<DisputeRow dispute={unresolvedDispute} context="admin-tab" onChanged={vi.fn()} />)
-    expect(queryByText('✓ Resolve')).toBeNull()
-    expect(queryByText('✕ Unresolved')).toBeNull()
-  })
-
-  it('still shows Delete on a resolved dispute', () => {
-    const { getByText } = render(<DisputeRow dispute={resolvedDispute} context="admin-tab" onChanged={vi.fn()} />)
-    expect(getByText('🗑️ Delete')).toBeTruthy()
-  })
-
-  it('still shows Delete on an unresolved dispute', () => {
-    const { getByText } = render(<DisputeRow dispute={unresolvedDispute} context="admin-tab" onChanged={vi.fn()} />)
-    expect(getByText('🗑️ Delete')).toBeTruthy()
-  })
-
-  it('shows a status badge that matches each status', () => {
-    const { container: openContainer } = render(<DisputeRow dispute={openDispute} context="admin-tab" onChanged={vi.fn()} />)
-    expect(openContainer.textContent).toContain('Open')
-    const { container: resolvedContainer } = render(<DisputeRow dispute={resolvedDispute} context="admin-tab" onChanged={vi.fn()} />)
-    expect(resolvedContainer.textContent).toContain('Resolved')
-    const { container: unresolvedContainer } = render(<DisputeRow dispute={unresolvedDispute} context="admin-tab" onChanged={vi.fn()} />)
-    expect(unresolvedContainer.textContent).toContain('Unresolved')
-  })
-
-  it('deletes after confirming, and calls onChanged', async () => {
-    const onChanged = vi.fn()
-    const { getByText } = render(<DisputeRow dispute={openDispute} context="admin-tab" onChanged={onChanged} />)
-    fireEvent.click(getByText('🗑️ Delete'))
-    expect(window.confirm).toHaveBeenCalled()
-    await waitFor(() => expect(adminDeleteDispute).toHaveBeenCalledWith('d1'))
-    await waitFor(() => expect(onChanged).toHaveBeenCalled())
-  })
-
-  it('does not delete when the confirm dialog is cancelled', () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const { getByText } = render(<DisputeRow dispute={openDispute} context="admin-tab" onChanged={vi.fn()} />)
-    fireEvent.click(getByText('🗑️ Delete'))
-    expect(adminDeleteDispute).not.toHaveBeenCalled()
-  })
-
-  it('shows an inline error and does not call onChanged when an action fails', async () => {
-    vi.mocked(adminSetDisputeStatus).mockResolvedValue({ ok: false, error: 'Something broke.' })
-    const onChanged = vi.fn()
-    const { getByText, findByText } = render(<DisputeRow dispute={openDispute} context="admin-tab" onChanged={onChanged} />)
-    fireEvent.click(getByText('✓ Resolve'))
-    expect(await findByText('Something broke.')).toBeTruthy()
+    show({}, { onChanged })
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(await screen.findByText(text)).toBeInTheDocument()
     expect(onChanged).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dismiss' })).toBeEnabled())
+  })
+})
+
+describe('what it shows', () => {
+  it.each([
+    [{ ...settled, outcome: 'completed' as const }, 'Completed: seller paid'],
+    [{ ...settled, outcome: 'cancelled' as const }, 'Cancelled: credits released'],
+    [{ ...settled, outcome: 'closed' as const }, 'Closed'],
+    [{ ...settled, outcome: null }, 'Resolved'],
+    [{ ...settled, status: 'unresolved' as const, outcome: null }, 'Unresolved'],
+  ])('labels a settled one and offers only the count switch', async (over, label) => {
+    const { container } = show(over)
+    expect(container.textContent).toContain(label)
+    expect(buttons()).toEqual([])
+    fireEvent.click(screen.getByLabelText("Doesn't count"))
+    await waitFor(() => expect(setDisputeCounts).toHaveBeenCalledWith('d1', false))
   })
 
-  it('shows the reporter/other-party framing and Message buyer / Message seller buttons in admin-tab context', () => {
+  it('has no switch on a dismissed one, which never counts', () => {
+    const { container } = show({ ...settled, outcome: 'dismissed', counts: false })
+    expect(container.textContent).toContain('Dismissed')
+    expect(screen.queryByLabelText("Doesn't count")).toBeNull()
+  })
+
+  it('says who blocked whom, or who was suspended', () => {
+    expect(show({ source: 'block' }).container.textContent).toContain('Blocked during exchange · Alex blocked Sam')
+    expect(show({ source: 'suspend', reporterId: null }).container.textContent).toContain('Member suspended · Sam')
+  })
+
+  it('shows who marked pickup', () => {
+    const { container } = show({ buyerPickedUpAt: '2026-08-03T12:00:00.000Z' })
+    expect(container.textContent).toMatch(/Picked up: Alex \(buyer\) .*2026 · Sam \(seller\) not marked/)
+  })
+
+  it('messages either side from the tab, but not a deleted member or from the user card', () => {
     const onOpenChat = vi.fn()
-    const { getByText, container } = render(
-      <DisputeRow dispute={openDispute} context="admin-tab" onChanged={vi.fn()} onOpenChat={onOpenChat} />
-    )
-    expect(container.textContent).toContain('Reported by Alex against Sam')
-    fireEvent.click(getByText('💬 Message buyer'))
-    expect(onOpenChat).toHaveBeenLastCalledWith('u1')
-    fireEvent.click(getByText('💬 Message seller'))
-    expect(onOpenChat).toHaveBeenLastCalledWith('u2')
-  })
-
-  it('hides a message button whose party id is missing', () => {
-    const { queryByText } = render(
-      <DisputeRow dispute={{ ...openDispute, buyerId: null }} context="admin-tab" onChanged={vi.fn()} onOpenChat={vi.fn()} />
-    )
-    expect(queryByText('💬 Message buyer')).toBeNull()
-    expect(queryByText('💬 Message seller')).toBeTruthy()
-  })
-
-  it('labels "Filed by this user" when the card owner is the reporter, and hides the message buttons', () => {
-    const { container, queryByText } = render(
-      <DisputeRow dispute={openDispute} context="user-card" cardUserId="u1" onChanged={vi.fn()} />
-    )
-    expect(container.textContent).toContain('Filed by this user')
-    expect(queryByText('💬 Message buyer')).toBeNull()
-    expect(queryByText('💬 Message seller')).toBeNull()
-  })
-
-  it('labels "Filed against this user" when the card owner is the other party', () => {
-    const { container } = render(
-      <DisputeRow dispute={openDispute} context="user-card" cardUserId="u2" onChanged={vi.fn()} />
-    )
-    expect(container.textContent).toContain('Filed against this user')
-  })
-
-  it('handles rejected server actions and re-enables the button', async () => {
-    vi.mocked(adminSetDisputeStatus).mockRejectedValue(new Error('network error'))
-    const onChanged = vi.fn()
-    const { getByText, findByText } = render(<DisputeRow dispute={openDispute} context="admin-tab" onChanged={onChanged} />)
-    fireEvent.click(getByText('✓ Resolve'))
-    expect(await findByText('Something went wrong.')).toBeTruthy()
-    expect(onChanged).not.toHaveBeenCalled()
-    const button = getByText('✓ Resolve') as HTMLButtonElement
-    expect(button.disabled).toBe(false)
+    const first = show({}, { onOpenChat })
+    expect(first.container.textContent).toContain('Reported by Alex against Sam')
+    fireEvent.click(screen.getByText('💬 Message buyer'))
+    fireEvent.click(screen.getByText('💬 Message seller'))
+    expect(onOpenChat.mock.calls).toEqual([['u1'], ['u2']])
+    first.unmount()
+    const gone = show({ buyerName: 'Deleted user' }, { onOpenChat })
+    expect(screen.queryByText('💬 Message buyer')).toBeNull()
+    gone.unmount()
+    const card = show({}, { context: 'user-card', cardUserId: 'u2' })
+    expect(card.container.textContent).toContain('Filed against this user')
+    expect(screen.queryByText('💬 Message seller')).toBeNull()
   })
 })

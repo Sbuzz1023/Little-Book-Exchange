@@ -6,7 +6,10 @@ import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { StarRatingBadge } from '@/components/StarRating'
 import { thumbnailUrl } from '@/lib/listingPhotos'
-import { cancelledMessage } from '@/lib/cancelledMessage'
+import { cancelledMessage, type CancelReason } from '@/lib/cancelledMessage'
+import { friendlyDbError } from '@/lib/friendlyDbError'
+import MemberActions from '@/components/MemberActions'
+import { UnblockButton } from './BlockedMembers'
 import { avatarInitials } from '@/lib/avatarInitials'
 import { displayName } from '@/lib/displayName'
 
@@ -14,6 +17,11 @@ export type MessageRow = { id: string; body: string; sender_id: string; created_
 
 export type MessagesTabExchange = {
   exchange_status?: string
+  cancel_reason?: CancelReason | null
+  // 'unavailable' covers being blocked and the other member being suspended.
+  closedReason?: 'you_blocked' | 'unavailable' | null
+  // False when the book is hidden from this member, so its page won't open.
+  bookVisible?: boolean
   id: string
   type?: 'exchange' | 'admin'
   listing_id?: string | null
@@ -83,6 +91,10 @@ function otherNameFor(convo: MessagesTabExchange, userId: string) {
   return displayName(convo.buyer_id === userId ? convo.seller : convo.buyer, 'Neighbor')
 }
 
+function otherIdFor(convo: MessagesTabExchange, userId: string) {
+  return (convo.buyer_id === userId ? convo.seller_id : convo.buyer_id) ?? ''
+}
+
 function otherDeleted(convo: MessagesTabExchange, userId: string) {
   if (convo.type === 'admin') return false
   return !!(convo.buyer_id === userId ? convo.seller : convo.buyer)?.deleted_at
@@ -135,6 +147,8 @@ export default function MessagesTab({
   const router = useRouter()
   const [localMessages, setLocalMessages] = useState<Record<string, MessageRow[]>>({})
   const [body, setBody] = useState('')
+  const [sendError, setSendError] = useState<string | null>(null)
+  const [unblockError, setUnblockError] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -159,6 +173,8 @@ export default function MessagesTab({
       router.refresh()
     }
   }
+
+  useEffect(() => { setSendError(null); setUnblockError(null) }, [convo?.id])
 
   useEffect(() => {
     if (!convo) return
@@ -196,6 +212,7 @@ export default function MessagesTab({
     if (!body.trim() || !convo) return
     const text = body.trim()
     setBody('')
+    setSendError(null)
     inputRef.current?.focus()
 
     if (isDemo) {
@@ -221,7 +238,17 @@ export default function MessagesTab({
         if (existing.some(m => m.id === data.id)) return prev
         return { ...prev, [convo.id]: [...existing, data as MessageRow] }
       })
-    } catch {}
+    } catch (err) {
+      // Give the text back, unless they've already started typing something new.
+      setBody(current => current || text)
+      const { code, message } = (err ?? {}) as { code?: string; message?: string }
+      // 42501: the database's rules refused it, so trying again won't help. They
+      // blocked you, or were suspended, while this chat was open.
+      const fallback = code === '42501' && convo.type !== 'admin'
+        ? "You can't message this member."
+        : "Your message wasn't sent. Please try again."
+      setSendError(friendlyDbError(message, fallback))
+    }
   }
 
   const inThread = !!convo
@@ -303,6 +330,19 @@ export default function MessagesTab({
                 </div>
                 <p className="dash-msg-head-role" data-testid="thread-header-role">{otherRoleLine(convo, userId)}</p>
               </div>
+              {convo.type !== 'admin' && !otherDeleted(convo, userId) && (
+                <div className="dash-msg-head-actions">
+                  <MemberActions
+                    key={convo.id}
+                    kind="chat"
+                    targetId={convo.id}
+                    memberId={otherIdFor(convo, userId)}
+                    memberName={otherNameFor(convo, userId)}
+                    canBlock={convo.closedReason !== 'you_blocked'}
+                    disputeHref={convo.exchange_status === 'confirmed' ? '/profile?tab=exchanges' : undefined}
+                  />
+                </div>
+              )}
             </div>
 
             {convo.type !== 'admin' && (
@@ -319,7 +359,7 @@ export default function MessagesTab({
                   <p className="dash-msg-book-title">{convo.listings?.title ?? 'Unknown'}</p>
                   {convo.listings?.author && <p className="dash-msg-book-author">{convo.listings.author}</p>}
                 </div>
-                {convo.listing_id && (
+                {convo.listing_id && convo.bookVisible !== false && (
                   <Link href={`/listings/${convo.listing_id}`} className="btn btn-primary dash-msg-book-btn">
                     ← Back to book
                   </Link>
@@ -372,11 +412,21 @@ export default function MessagesTab({
               </div>
             ) : otherDeleted(convo, userId) ? (
               <div className="dash-msg-readonly">
-                {convo.exchange_status === 'cancelled'
-                  ? cancelledMessage(convo.seller_id === userId ? 'seller' : 'buyer')
+                {convo.exchange_status === 'cancelled' && (convo.cancel_reason ?? 'account_deleted') === 'account_deleted'
+                  ? cancelledMessage(convo.seller_id === userId ? 'seller' : 'buyer', null)
                   : 'This member deleted their account.'}
               </div>
+            ) : convo.closedReason === 'you_blocked' ? (
+              <div className="dash-msg-readonly">
+                You blocked this member.{' '}
+                <UnblockButton memberId={otherIdFor(convo, userId)} label="Unblock" onError={setUnblockError} />
+                {unblockError && <p role="alert" className="dash-msg-send-error">{unblockError}</p>}
+              </div>
+            ) : convo.closedReason === 'unavailable' ? (
+              <div className="dash-msg-readonly">You can&apos;t message this member.</div>
             ) : (
+              <>
+              {sendError && <p role="alert" className="dash-msg-send-error">{sendError}</p>}
               <form onSubmit={send} className="dash-msg-composer">
                 <input
                   ref={inputRef}
@@ -397,6 +447,7 @@ export default function MessagesTab({
                   </svg>
                 </button>
               </form>
+              </>
             )}
           </>
         )}

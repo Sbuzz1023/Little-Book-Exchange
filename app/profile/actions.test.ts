@@ -187,3 +187,12 @@ describe('updateListingStatus', () => {
     expect(listingRpcMock).toHaveBeenCalledWith('set_listing_status', { p_listing_id: 'l-1', p_status: 'paused' })
   })
 })
+
+describe('updateProfile — word filter', () => {
+  it('shows the offensive-language message for a refused username', async () => {
+    selectResult = { data: { phone_verified: false }, error: null }
+    updateResult = { error: { code: 'P0001', message: 'Please remove offensive language and try again.' } }
+    await expect(updateProfile(buildFormData({ username: 'zorkle' })))
+      .rejects.toThrow(`error=${encodeURIComponent('Please remove offensive language and try again.')}`)
+  })
+})

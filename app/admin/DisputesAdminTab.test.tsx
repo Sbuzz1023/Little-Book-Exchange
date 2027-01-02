@@ -2,6 +2,7 @@ import { render, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import DisputesAdminTab from './DisputesAdminTab'
 import { markDisputesRead } from '@/lib/actions/admin'
+import { makeDispute } from './disputeFixture'
 import type { EnrichedDispute } from '@/lib/disputeEnrichment'
 
 vi.mock('./DisputeRow', () => ({
@@ -13,9 +14,9 @@ vi.mock('@/lib/actions/admin', () => ({
 }))
 
 const disputes: EnrichedDispute[] = [
-  { id: 'd-open', conversationId: 'c1', message: 'Book never showed up', status: 'open', createdAt: '2026-08-01T00:00:00.000Z', resolvedAt: null, adminReadAt: null, reporterId: 'u1', reporterName: 'Alex', otherPartyId: 'u2', buyerId: 'u1', sellerId: 'u2', otherPartyName: 'Sam', bookTitle: 'Dune' },
-  { id: 'd-resolved', conversationId: 'c2', message: 'Resolved amicably', status: 'resolved', createdAt: '2026-08-02T00:00:00.000Z', resolvedAt: '2026-08-03T00:00:00.000Z', adminReadAt: '2026-08-03T00:00:00.000Z', reporterId: 'u2', reporterName: 'Sam', otherPartyId: 'u1', buyerId: 'u2', sellerId: 'u1', otherPartyName: 'Alex', bookTitle: 'Sapiens' },
-  { id: 'd-unresolved', conversationId: 'c3', message: 'Closed without a fix', status: 'unresolved', createdAt: '2026-08-04T00:00:00.000Z', resolvedAt: '2026-08-05T00:00:00.000Z', adminReadAt: '2026-08-05T00:00:00.000Z', reporterId: 'u1', reporterName: 'Alex', otherPartyId: 'u2', buyerId: 'u1', sellerId: 'u2', otherPartyName: 'Sam', bookTitle: 'Sapiens' },
+  makeDispute({ id: 'd-open', conversationId: 'c1', message: 'Book never showed up', status: 'open', createdAt: '2026-08-01T00:00:00.000Z', resolvedAt: null, adminReadAt: null, reporterId: 'u1', reporterName: 'Alex', otherPartyId: 'u2', buyerId: 'u1', sellerId: 'u2', otherPartyName: 'Sam', bookTitle: 'Dune' }),
+  makeDispute({ id: 'd-resolved', conversationId: 'c2', message: 'Resolved amicably', status: 'resolved', createdAt: '2026-08-02T00:00:00.000Z', resolvedAt: '2026-08-03T00:00:00.000Z', adminReadAt: '2026-08-03T00:00:00.000Z', reporterId: 'u2', reporterName: 'Sam', otherPartyId: 'u1', buyerId: 'u2', sellerId: 'u1', otherPartyName: 'Alex', bookTitle: 'Sapiens' }),
+  makeDispute({ id: 'd-unresolved', conversationId: 'c3', message: 'Closed without a fix', status: 'unresolved', createdAt: '2026-08-04T00:00:00.000Z', resolvedAt: '2026-08-05T00:00:00.000Z', adminReadAt: '2026-08-05T00:00:00.000Z', reporterId: 'u1', reporterName: 'Alex', otherPartyId: 'u2', buyerId: 'u1', sellerId: 'u2', otherPartyName: 'Sam', bookTitle: 'Sapiens' }),
 ]
 
 describe('DisputesAdminTab', () => {
@@ -64,9 +65,9 @@ describe('DisputesAdminTab — marking unread disputes read', () => {
     vi.mocked(markDisputesRead).mockResolvedValue({ ok: true })
   })
 
-  const unreadOpen: EnrichedDispute = { id: 'd-unread', conversationId: 'c1', message: 'New!', status: 'open', createdAt: '2026-08-06T00:00:00.000Z', resolvedAt: null, adminReadAt: null, reporterId: 'u1', reporterName: 'Alex', otherPartyId: 'u2', buyerId: 'u1', sellerId: 'u2', otherPartyName: 'Sam', bookTitle: 'Dune' }
-  const readOpen: EnrichedDispute = { id: 'd-read', conversationId: 'c2', message: 'Already seen', status: 'open', createdAt: '2026-08-05T00:00:00.000Z', resolvedAt: null, adminReadAt: '2026-08-05T12:00:00.000Z', reporterId: 'u2', reporterName: 'Sam', otherPartyId: 'u1', buyerId: 'u2', sellerId: 'u1', otherPartyName: 'Alex', bookTitle: 'Sapiens' }
-  const resolved: EnrichedDispute = { id: 'd-resolved', conversationId: 'c3', message: 'Done', status: 'resolved', createdAt: '2026-08-04T00:00:00.000Z', resolvedAt: '2026-08-05T00:00:00.000Z', adminReadAt: '2026-08-05T00:00:00.000Z', reporterId: 'u1', reporterName: 'Alex', otherPartyId: 'u2', buyerId: 'u1', sellerId: 'u2', otherPartyName: 'Sam', bookTitle: 'Sapiens' }
+  const unreadOpen: EnrichedDispute = makeDispute({ id: 'd-unread', conversationId: 'c1', message: 'New!', status: 'open', createdAt: '2026-08-06T00:00:00.000Z', resolvedAt: null, adminReadAt: null, reporterId: 'u1', reporterName: 'Alex', otherPartyId: 'u2', buyerId: 'u1', sellerId: 'u2', otherPartyName: 'Sam', bookTitle: 'Dune' })
+  const readOpen: EnrichedDispute = makeDispute({ id: 'd-read', conversationId: 'c2', message: 'Already seen', status: 'open', createdAt: '2026-08-05T00:00:00.000Z', resolvedAt: null, adminReadAt: '2026-08-05T12:00:00.000Z', reporterId: 'u2', reporterName: 'Sam', otherPartyId: 'u1', buyerId: 'u2', sellerId: 'u1', otherPartyName: 'Alex', bookTitle: 'Sapiens' })
+  const resolved: EnrichedDispute = makeDispute({ id: 'd-resolved', conversationId: 'c3', message: 'Done', status: 'resolved', createdAt: '2026-08-04T00:00:00.000Z', resolvedAt: '2026-08-05T00:00:00.000Z', adminReadAt: '2026-08-05T00:00:00.000Z', reporterId: 'u1', reporterName: 'Alex', otherPartyId: 'u2', buyerId: 'u1', sellerId: 'u2', otherPartyName: 'Sam', bookTitle: 'Sapiens' })
 
   it('marks currently-visible unread open disputes as read', async () => {
     const onChanged = vi.fn()

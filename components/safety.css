@@ -1,0 +1,42 @@
+/* Report and Block: quiet text links, and the dialogs they open. */
+.safety-links { display: inline-flex; gap: 14px; }
+.safety-link {
+  background: none; border: none; padding: 6px 0; cursor: pointer; font-family: inherit;
+  font-size: 12.5px; font-weight: 700; color: #8A8178; text-decoration: underline; text-underline-offset: 3px;
+}
+.safety-link:hover { color: #B5462F; }
+
+.home-v2.safety-backdrop {
+  position: fixed; inset: 0; z-index: 100; padding: 16px; background: rgba(43, 38, 34, .45);
+  display: flex; align-items: center; justify-content: center;
+}
+.safety-dialog {
+  width: 100%; max-width: 420px; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto;
+  padding: 24px; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow);
+}
+.home-v2 .safety-title { font-size: 24px; line-height: 1.2; margin-bottom: 10px; }
+.safety-dialog ul { margin: 12px 0 0; padding-left: 20px; }
+.safety-dialog li { margin-bottom: 6px; }
+.safety-dialog p, .safety-dialog li { font-size: 14.5px; color: var(--ink-soft); }
+.safety-reasons { border: none; margin: 0; padding: 0; }
+.safety-reasons legend { padding: 0; margin-bottom: 4px; font-size: 14.5px; color: var(--ink-soft); }
+.safety-choice { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 15px; font-weight: 700; cursor: pointer; }
+.safety-choice input { width: 18px; height: 18px; accent-color: var(--pine); flex-shrink: 0; }
+.safety-note-label { display: block; margin-top: 12px; font-size: 14px; font-weight: 700; }
+.safety-note {
+  display: block; width: 100%; min-height: 84px; margin-top: 6px; padding: 10px 12px; resize: vertical;
+  border: 1.5px solid var(--line); border-radius: 12px; background: #fff; font: inherit; font-size: 16px; font-weight: 400;
+}
+.home-v2 .safety-hint { margin-top: 12px; }
+.home-v2 .safety-hint a { font-weight: 800; text-decoration: underline; }
+.home-v2 .safety-error { margin-top: 12px; font-weight: 800; color: var(--brick); }
+.safety-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.home-v2 .safety-actions .btn { font-size: 14px; padding: 11px 22px; }
+.home-v2 .safety-actions .btn:disabled { opacity: .6; cursor: default; transform: none; }
+.home-v2 .btn.safety-danger { background: var(--brick); color: #fff; }
+
+.safety-blocked { padding: 18px 20px; background: #fff; border: 1px solid #E7DCCB; border-radius: 18px; }
+.safety-blocked h3 { font-size: 19px; }
+.safety-blocked ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.safety-blocked li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; font-weight: 700; }
+.safety-blocked li + li { border-top: 1px dashed #E7DCCB; }

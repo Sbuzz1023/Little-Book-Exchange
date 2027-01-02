@@ -1,5 +1,5 @@
 'use client'
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { adminUpdateReview, adminDeleteReview } from '@/lib/actions/reviews'
 import { adminUpdateUserCredits } from '@/lib/actions/admin'
@@ -8,8 +8,12 @@ import LocationsAdminTab from './LocationsAdminTab'
 import EmailsAdminTab from './EmailsAdminTab'
 import DisputesAdminTab from './DisputesAdminTab'
 import DisputeRow from './DisputeRow'
+import ReportsAdminTab from './ReportsAdminTab'
+import { reportHeadline } from './ReportRow'
+import SuspendButton from './SuspendButton'
+import { REPORT_REASONS, REPORT_STATUS, type AdminReport, type MemberRecord } from '@/lib/reports/types'
 import { enrichDisputes, buildDisputeTally, type EnrichedDispute, type RawDispute, type ConversationParticipants } from '@/lib/disputeEnrichment'
-import { hasUnreadMessage, isDisputeUnread } from '@/lib/adminUnread'
+import { hasUnreadMessage, isDisputeUnread, isReportUnread } from '@/lib/adminUnread'
 import { computeUserBookStats } from '@/lib/userBookStats'
 import { normalizeCity } from '@/lib/normalizeCity'
 import { bucketActivity, type ActivityPeriod, type ActivityBucket } from '@/lib/activityBuckets'
@@ -24,7 +28,13 @@ type AdminUserRow = {
   zip: string | null; created_at: string | null; is_admin: boolean | null; credits: number | null
 }
 
-type Tab = 'dashboard' | 'users' | 'locations' | 'reviews' | 'emails' | 'disputes'
+// Row shape returned by the admin_member_records RPC.
+type MemberRecordRow = {
+  user_id: string; disputes_filed: number; disputes_against: number; reports_filed: number
+  reports_against: number; blocked_by: number; is_repeat: boolean; suspended_at: string | null
+}
+
+type Tab = 'dashboard' | 'users' | 'locations' | 'reviews' | 'emails' | 'disputes' | 'reports'
 type User = {
   id: string
   username: string
@@ -298,6 +308,8 @@ export function UsersTab({
   enrichedDisputes,
   disputesLoaded,
   onDisputesChanged,
+  records = {},
+  reports = [],
 }: {
   users: User[]
   setUsers: React.Dispatch<React.SetStateAction<User[]>>
@@ -306,6 +318,8 @@ export function UsersTab({
   enrichedDisputes: EnrichedDispute[]
   disputesLoaded: boolean
   onDisputesChanged: () => void
+  records?: Record<string, MemberRecord>
+  reports?: AdminReport[]
 }) {
   const [search, setSearch] = useState('')
   const [editTarget, setEditTarget] = useState<User | null>(null)
@@ -338,13 +352,11 @@ export function UsersTab({
     setEditTarget(null)
   }
 
-  function toggleStatus(u: User) {
-    setUsers(prev => prev.map(x => x.id === u.id ? { ...x, status: x.status === 'active' ? 'suspended' : 'active' } : x))
-  }
-
   const userDisputes = form
     ? enrichedDisputes.filter(d => d.reporterId === form.id || d.otherPartyId === form.id)
     : []
+  const userReports = form ? reports.filter(r => r.reporterId === form.id || r.reportedId === form.id) : []
+  const cardRecord = form ? records[form.id] : undefined
   const cardTally = form ? (disputeTally[form.id] ?? { filed: 0, against: 0 }) : { filed: 0, against: 0 }
 
   return (
@@ -373,7 +385,9 @@ export function UsersTab({
                 <tr key={u.id} onClick={() => openEdit(u)} style={{ cursor: 'pointer' }}
                   className="border-b border-[#f8fafc] hover:bg-[#fafafa] transition-colors">
                   <td className="px-4 py-3">
-                    <div className="font-black text-[13px] text-[#1e293b]">{u.username}</div>
+                    <div className="font-black text-[13px] text-[#1e293b]">{u.username}
+                      {records[u.id]?.isRepeat && <span className="ml-2 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#fef3c7] text-[#b45309]">Repeat</span>}
+                    </div>
                     <div className="text-[11px] text-[#94a3b8] font-semibold">{u.email}</div>
                     <div className="text-[10px] text-[#cbd5e1] font-semibold">Joined {u.joined}</div>
                   </td>
@@ -386,10 +400,9 @@ export function UsersTab({
                   <td className="px-4 py-3 text-[13px] font-semibold text-[#64748b] text-center">{u.reviews}</td>
                   <td className="px-4 py-3 text-[12px] font-semibold text-[#64748b] text-center whitespace-nowrap">{formatDisputeTally(disputeTally[u.id])}</td>
                   <td className="px-4 py-3">
-                    <button onClick={(e) => { e.stopPropagation(); toggleStatus(u) }}
-                      className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full ${u.status === 'active' ? 'bg-[#ecfdf5] text-[#059669]' : 'bg-[#fef2f2] text-[#dc2626]'}`}>
-                      {u.status === 'active' ? '● Active' : '● Suspended'}
-                    </button>
+                    <span className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full whitespace-nowrap ${records[u.id]?.suspendedAt ? 'bg-[#fef2f2] text-[#dc2626]' : 'bg-[#ecfdf5] text-[#059669]'}`}>
+                      {records[u.id]?.suspendedAt ? '● Suspended' : '● Active'}
+                    </span>
                   </td>
                   <td className="px-4 py-3">
                     <button onClick={(e) => { e.stopPropagation(); toggleAdmin(u.id, u.is_admin) }}
@@ -438,19 +451,11 @@ export function UsersTab({
                   rows={2} className="w-full border-2 border-[#e2e8f0] rounded-xl px-3 py-2.5 font-semibold text-[14px] focus:outline-none focus:border-bk-orange resize-none" />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div>
                 <div>
                   <label className="block text-[12px] font-extrabold text-[#475569] mb-1 uppercase tracking-wide">Credits 🪙</label>
                   <input type="number" value={form.credits} min={0} onChange={e => setForm(f => f && ({ ...f, credits: parseInt(e.target.value)||0 }))}
                     className="w-full border-2 border-[#e2e8f0] rounded-xl px-3 py-2.5 font-black text-[15px] focus:outline-none focus:border-bk-orange text-[#8b5cf6]" />
-                </div>
-                <div>
-                  <label className="block text-[12px] font-extrabold text-[#475569] mb-1 uppercase tracking-wide">Status</label>
-                  <select value={form.status} onChange={e => setForm(f => f && ({ ...f, status: e.target.value }))}
-                    className="w-full border-2 border-[#e2e8f0] rounded-xl px-3 py-2.5 font-bold text-[14px] focus:outline-none focus:border-bk-orange bg-white">
-                    <option value="active">Active</option>
-                    <option value="suspended">Suspended</option>
-                  </select>
                 </div>
               </div>
             </div>
@@ -494,6 +499,40 @@ export function UsersTab({
                       {userDisputes.map(d => (
                         <DisputeRow key={d.id} dispute={d} context="user-card" cardUserId={form.id} onChanged={onDisputesChanged} />
                       ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Reports, blocks and suspension */}
+            <div className="mb-5">
+              {!cardRecord ? (
+                <>
+                  <h3 className="font-black text-[14px] text-[#1e293b] mb-2">🚨 Reports</h3>
+                  <p className="font-bold text-[13px]" style={{ color: '#64748b' }}>Loading reports...</p>
+                </>
+              ) : (
+                <>
+                  <h3 className="font-black text-[14px] text-[#1e293b] mb-2">
+                    🚨 Reports <span className="text-[#94a3b8] font-bold text-[12px] ml-1">({formatDisputeCounts({ filed: cardRecord.reportsFiled, against: cardRecord.reportsAgainst })})</span>
+                  </h3>
+                  {userReports.length === 0 ? (
+                    <p className="font-bold text-[13px]" style={{ color: '#64748b' }}>No reports.</p>
+                  ) : userReports.map(r => (
+                    <p key={r.id} className="font-semibold text-[12px] text-[#475569] py-1">
+                      {reportHeadline(r)}: {REPORT_REASONS[r.reason]} · {new Date(r.createdAt).toLocaleDateString()} · {REPORT_STATUS[r.status]}
+                    </p>
+                  ))}
+                  <p className="font-bold text-[13px] text-[#475569] mt-2">🚫 Blocked by {cardRecord.blockedBy}</p>
+                  {cardRecord.suspendedAt && (
+                    <p className="font-bold text-[13px] mt-2" style={{ color: '#dc2626' }}>
+                      Suspended {new Date(cardRecord.suspendedAt).toLocaleDateString()}{cardRecord.suspendedReason && `: ${cardRecord.suspendedReason}`}
+                    </p>
+                  )}
+                  {(cardRecord.suspendedAt || !form.is_admin) && (
+                    <div className="flex flex-wrap gap-2 mt-3">
+                      <SuspendButton userId={form.id} name={form.username} suspended={!!cardRecord.suspendedAt} onChanged={onDisputesChanged} />
                     </div>
                   )}
                 </>
@@ -646,6 +685,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id:'reviews',   label:'Reviews',         icon:'⭐' },
   { id:'emails',    label:'Email / Message', icon:'✉️' },
   { id:'disputes',  label:'Disputes',        icon:'🚩' },
+  { id:'reports',   label:'Reports',         icon:'🚨' },
 ]
 
 export default function AdminClient() {
@@ -660,7 +700,12 @@ export default function AdminClient() {
   const hasTabCount = useRef(false)
   const [enrichedDisputes, setEnrichedDisputes] = useState<EnrichedDispute[]>([])
   const [disputesLoaded, setDisputesLoaded] = useState(false)
-  const [disputesVersion, setDisputesVersion] = useState(0)
+  const [reports, setReports] = useState<AdminReport[]>([])
+  const [reportsLoaded, setReportsLoaded] = useState(false)
+  const [records, setRecords] = useState<Record<string, MemberRecord>>({})
+  // Settling, suspending and closing reports all affect each other's lists,
+  // so disputes, reports and member records reload together.
+  const [safetyVersion, setSafetyVersion] = useState(0)
   const [inboxUnreadCount, setInboxUnreadCount] = useState(0)
   const hasInboxTabCount = useRef(false)
   const openChatInFlight = useRef(false)
@@ -742,8 +787,8 @@ export default function AdminClient() {
   }, [])
 
   const usersWithStats = useMemo(
-    () => users.map(u => userBookStats[u.id] ? { ...u, ...userBookStats[u.id] } : u),
-    [users, userBookStats]
+    () => users.map(u => ({ ...u, ...userBookStats[u.id], status: records[u.id]?.suspendedAt ? 'suspended' : 'active' })),
+    [users, userBookStats, records]
   )
 
   const rawActivity = useMemo(
@@ -885,7 +930,7 @@ export default function AdminClient() {
     async function loadDisputes() {
       const { data: rows } = await supabase
         .from('disputes')
-        .select('id, conversation_id, reporter_id, message, status, created_at, resolved_at')
+        .select('id, conversation_id, reporter_id, against_id, message, status, source, outcome, counts, created_at, resolved_at, admin_read_at')
         .order('created_at', { ascending: false })
 
       if (!rows || rows.length === 0) {
@@ -898,36 +943,86 @@ export default function AdminClient() {
 
       const convoIds = Array.from(new Set(rows.map(r => r.conversation_id)))
       const { data: convos } = await supabase
-        .from('conversations').select('id, listing_id, buyer_id, seller_id').in('id', convoIds)
+        .from('conversations').select('id, listing_id, buyer_id, seller_id, exchange_status, buyer_picked_up_at, seller_picked_up_at').in('id', convoIds)
 
       const listingIds = Array.from(new Set((convos ?? []).map(c => c.listing_id).filter(Boolean)))
       const { data: listings } = listingIds.length > 0
-        ? await supabase.from('listings').select('id, title').in('id', listingIds)
-        : { data: [] as { id: string; title: string }[] }
+        ? await supabase.from('listings').select('id, title, book_count').in('id', listingIds)
+        : { data: [] as { id: string; title: string; book_count: number | null }[] }
       const listingTitles: Record<string, string> = {}
-      for (const l of listings ?? []) listingTitles[l.id] = l.title
+      const bookCounts: Record<string, number> = {}
+      for (const l of listings ?? []) {
+        listingTitles[l.id] = l.title
+        bookCounts[l.id] = l.book_count ?? 1
+      }
 
       const userIds = Array.from(new Set([
-        ...rows.map(r => r.reporter_id),
+        ...rows.flatMap(r => [r.reporter_id, r.against_id]),
         ...(convos ?? []).flatMap(c => [c.buyer_id, c.seller_id]),
-      ]))
+      ].filter(Boolean)))
       const { data: profileRows } = await supabase.from('profiles').select('id, username, deleted_at').in('id', userIds)
+      const [{ data: blocks }, { data: recordRows }] = await Promise.all([
+        supabase.from('member_blocks').select('blocker_id, blocked_id'),
+        supabase.rpc('admin_member_records'),
+      ])
       const userNames: Record<string, string> = {}
       for (const p of profileRows ?? []) userNames[p.id] = displayName(p, 'Unknown')
 
       if (!cancelled) {
-        setEnrichedDisputes(enrichDisputes(rows as RawDispute[], (convos ?? []) as ConversationParticipants[], listingTitles, userNames))
+        setEnrichedDisputes(enrichDisputes(rows as RawDispute[], (convos ?? []) as ConversationParticipants[], listingTitles, userNames, {
+          bookCounts,
+          blocks: blocks ?? [],
+          suspendedIds: ((recordRows ?? []) as MemberRecordRow[]).filter(r => r.suspended_at).map(r => r.user_id),
+        }))
         setDisputesLoaded(true)
       }
     }
 
-    loadDisputes()
-    return () => { cancelled = true }
-  }, [disputesVersion])
+    async function loadReportsAndRecords() {
+      const [{ data: reportRows }, { data: recordRows }, { data: suspensionRows }] = await Promise.all([
+        supabase.from('reports')
+          .select('id, kind, target_id, reporter_id, reported_id, reason, note, snapshot, status, created_at, admin_read_at')
+          .order('created_at', { ascending: false }),
+        supabase.rpc('admin_member_records'),
+        supabase.from('suspensions').select('user_id, reason').is('lifted_at', null),
+      ])
 
-  function refetchDisputes() {
-    setDisputesVersion(v => v + 1)
-  }
+      const next: Record<string, MemberRecord> = {}
+      for (const r of (recordRows ?? []) as MemberRecordRow[]) next[r.user_id] = {
+        disputesFiled: r.disputes_filed, disputesAgainst: r.disputes_against,
+        reportsFiled: r.reports_filed, reportsAgainst: r.reports_against,
+        blockedBy: r.blocked_by, isRepeat: r.is_repeat, suspendedAt: r.suspended_at,
+        suspendedReason: suspensionRows?.find(s => s.user_id === r.user_id)?.reason ?? null,
+      }
+
+      const ids = Array.from(new Set((reportRows ?? []).flatMap(r => [r.reporter_id, r.reported_id]).filter(Boolean)))
+      const { data: people } = ids.length > 0
+        ? await supabase.from('profiles').select('id, username, deleted_at').in('id', ids)
+        : { data: [] as { id: string; username: string | null; deleted_at: string | null }[] }
+      // No id, or no row, means the account is gone.
+      const nameOf = (id: string | null) => {
+        const person = people?.find(p => p.id === id)
+        return person ? displayName(person, 'Unknown') : DELETED_USER
+      }
+
+      if (cancelled) return
+      setRecords(next)
+      setReports((reportRows ?? []).map(r => ({
+        id: r.id, kind: r.kind, targetId: r.target_id, reason: r.reason, note: r.note, snapshot: r.snapshot ?? {},
+        status: r.status, createdAt: r.created_at, adminReadAt: r.admin_read_at,
+        reporterId: r.reporter_id, reporterName: nameOf(r.reporter_id),
+        reportedId: r.reported_id, reportedName: nameOf(r.reported_id),
+        reportedSuspended: !!next[r.reported_id]?.suspendedAt,
+      })))
+      setReportsLoaded(true)
+    }
+
+    loadDisputes()
+    loadReportsAndRecords()
+    return () => { cancelled = true }
+  }, [safetyVersion])
+
+  const refetchSafety = useCallback(() => setSafetyVersion(v => v + 1), [])
 
   function handleTabPendingCountChange(count: number) {
     hasTabCount.current = true
@@ -990,6 +1085,7 @@ export default function AdminClient() {
     if (id === 'reviews') return flaggedReviews
     if (id === 'emails') return inboxUnreadCount
     if (id === 'disputes') return unreadDisputeCount
+    if (id === 'reports') return reports.filter(r => isReportUnread(r.status, r.adminReadAt)).length
     return 0
   }
 
@@ -1023,12 +1119,12 @@ export default function AdminClient() {
       </aside>
 
       {/* Mobile tab bar */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-[#1e293b] flex border-t border-white/10" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-[#1e293b] flex overflow-x-auto border-t border-white/10" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
         {TABS.map(t => {
           const b = badge(t.id)
           return (
             <button key={t.id} onClick={() => selectTab(t.id)}
-              className={`flex-1 flex flex-col items-center py-2 gap-0.5 relative transition-colors ${tab === t.id ? 'text-white' : 'text-white/40'}`}>
+              className={`flex-1 min-w-[72px] flex flex-col items-center py-2 gap-0.5 relative transition-colors ${tab === t.id ? 'text-white' : 'text-white/40'}`}>
               <span className="text-[18px]">{t.icon}</span>
               <span className="text-[9px] font-extrabold uppercase">{t.label}</span>
               {b > 0 && <span className="absolute top-1 right-[20%] bg-red-500 text-white text-[9px] font-extrabold w-4 h-4 rounded-full flex items-center justify-center">{b}</span>}
@@ -1052,7 +1148,9 @@ export default function AdminClient() {
               disputeTally={disputeTally}
               enrichedDisputes={enrichedDisputes}
               disputesLoaded={disputesLoaded}
-              onDisputesChanged={refetchDisputes}
+              onDisputesChanged={refetchSafety}
+              records={records}
+              reports={reports}
             />
           )}
           {tab === 'locations' && <LocationsAdminTab onPendingCountChange={handleTabPendingCountChange} />}
@@ -1071,9 +1169,12 @@ export default function AdminClient() {
             <DisputesAdminTab
               disputes={enrichedDisputes}
               disputesLoaded={disputesLoaded}
-              onChanged={refetchDisputes}
+              onChanged={refetchSafety}
               onOpenChat={handleOpenChat}
             />
+          )}
+          {tab === 'reports'   && (
+            <ReportsAdminTab reports={reports} loaded={reportsLoaded} onChanged={refetchSafety} onOpenChat={handleOpenChat} />
           )}
         </div>
       </div>

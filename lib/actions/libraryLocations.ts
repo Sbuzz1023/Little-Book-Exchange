@@ -1,6 +1,7 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
+import { friendlyDbError } from '@/lib/friendlyDbError'
 import type { LibraryLocation } from '@/app/locations/MapView'
 import { validateLocationInput, type AddLocationInput } from './validateLocationInput'
 
@@ -79,7 +80,7 @@ export async function addLibraryLocation(data: AddLocationInput): Promise<AddLoc
     .select('id, name, type, lat, lng, street, city, description, start_date, end_date')
     .single()
 
-  if (error || !inserted) return { ok: false, error: error?.message ?? 'Could not save location.' }
+  if (error || !inserted) return { ok: false, error: friendlyDbError(error?.message, 'Could not save this location. Please try again.') }
 
   return { ok: true, location: mapRow(inserted) }
 }
@@ -109,7 +110,7 @@ export async function editLibraryLocation(id: string, data: AddLocationInput): P
     .select('id, name, type, lat, lng, street, city, description, start_date, end_date')
     .single()
 
-  if (error || !updated) return { ok: false, error: error?.message ?? 'Could not update location.' }
+  if (error || !updated) return { ok: false, error: friendlyDbError(error?.message, 'Could not update this location. Please try again.') }
 
   return { ok: true, location: mapRow(updated) }
 }

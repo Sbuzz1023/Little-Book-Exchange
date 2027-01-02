@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import PasswordFields from './PasswordFields'
+import { usernameError } from './checkUsername'
 import AddressAutofillField from '@/components/AddressAutofillField'
 import { isValidStateCode } from '@/lib/usStates'
 import { normalizeCity } from '@/lib/normalizeCity'
@@ -21,6 +22,9 @@ export default function SignUpPage({
     try {
       const { createClient } = await import('@/lib/supabase/server')
       const supabase = createClient()
+      const username = (formData.get('username') as string).replace(/\s+/g, '')
+      const refused = await usernameError(supabase, username)
+      if (refused) redirect(`/auth/signup?error=${encodeURIComponent(refused)}`)
       const rawState = (formData.get('state') as string) ?? ''
       const state = isValidStateCode(rawState) ? rawState : ''
       const { error } = await supabase.auth.signUp({
@@ -28,7 +32,7 @@ export default function SignUpPage({
         password: formData.get('password') as string,
         options: {
           data: {
-            username:           (formData.get('username') as string).replace(/\s+/g, ''),
+            username,
             city:               normalizeCity((formData.get('city') as string) ?? ''),
             state,
             phone:              ((formData.get('phone') as string) || '').trim(),

@@ -86,11 +86,13 @@ describe('support and admin paths still work', () => {
     expect(await asUser(db, admin, `insert into messages (conversation_id, sender_id, body) values ($1, $2, 'hello') returning id`, [id, admin])).toHaveLength(1)
   })
 
-  it('an admin can resolve a dispute directly', async () => {
+  it('an admin can mark a dispute read, but settles it only through admin_settle_dispute', async () => {
     const { buyer, convo } = await confirmedExchange()
     const admin = await createUser(db, { isAdmin: true })
     const { id } = await call<{ id: string }>(db, buyer, 'file_dispute($1, $2)', [convo, 'problem'])
-    expect(await asUser(db, admin, `update disputes set status = 'resolved' where id = $1 returning id`, [id])).toHaveLength(1)
+    expect(await asUser(db, admin, 'update disputes set admin_read_at = now() where id = $1 returning id', [id])).toHaveLength(1)
+    await expect(asUser(db, admin, `update disputes set status = 'resolved' where id = $1`, [id])).rejects.toThrow(/permission denied/)
+    await expect(asUser(db, admin, 'delete from disputes where id = $1', [id])).rejects.toThrow(/permission denied/)
   })
 })
 

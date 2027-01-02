@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { displayName } from '@/lib/displayName'
 import { averageRating } from '@/lib/reviewAverages'
+import MemberActions from '@/components/MemberActions'
 
 export default async function SellerReviewsPage({ params }: { params: { id: string } }) {
   const supabase = createClient()
@@ -10,6 +11,11 @@ export default async function SellerReviewsPage({ params }: { params: { id: stri
   const { data: seller } = await supabase
     .from('profiles').select('id, username, deleted_at').eq('id', params.id).single()
   if (!seller || seller.deleted_at) notFound()
+
+  const { data: { user } } = await supabase.auth.getUser()
+  const { data: myBlock } = user
+    ? await supabase.from('member_blocks').select('blocked_id').eq('blocker_id', user.id).eq('blocked_id', params.id).maybeSingle()
+    : { data: null }
 
   const { data: reviewRows } = await supabase
     .from('reviews')
@@ -22,7 +28,11 @@ export default async function SellerReviewsPage({ params }: { params: { id: stri
     ? await supabase.from('profiles').select('id, username, deleted_at').in('id', reviewerIds)
     : { data: [] as any[] }
   const reviewerMap: Record<string, string> = {}
-  for (const p of reviewerRows ?? []) reviewerMap[p.id] = displayName(p, 'Neighbor')
+  const currentMembers = new Set<string>()
+  for (const p of reviewerRows ?? []) {
+    reviewerMap[p.id] = displayName(p, 'Neighbor')
+    if (!p.deleted_at) currentMembers.add(p.id)
+  }
 
   const summary = averageRating((reviewRows ?? []).map((r: any) => r.rating))
 
@@ -35,9 +45,14 @@ export default async function SellerReviewsPage({ params }: { params: { id: stri
       <h1 className="font-display text-[28px] mb-1" style={{ color: '#1a1a1a' }}>
         {seller.username || 'Neighbor'}'s Reviews
       </h1>
-      <p className="font-bold text-[14px] mb-8" style={{ color: '#aaa' }}>
+      <p className="font-bold text-[14px]" style={{ color: '#aaa' }}>
         {summary ? `★ ${summary.average.toFixed(1)} average from ${summary.count} review${summary.count !== 1 ? 's' : ''}` : 'No reviews yet'}
       </p>
+      <div className="mb-8">
+        {user && user.id !== seller.id && (
+          <MemberActions kind="member" targetId={seller.id} memberId={seller.id} memberName={seller.username || 'this member'} canBlock={!myBlock} />
+        )}
+      </div>
 
       {(reviewRows ?? []).length === 0 ? (
         <div className="text-center py-10 font-bold text-[14px]" style={{ color: '#aaa' }}>No reviews yet.</div>
@@ -57,6 +72,11 @@ export default async function SellerReviewsPage({ params }: { params: { id: stri
                 ))}
               </div>
               {r.text && <p className="font-semibold text-[13px]" style={{ color: '#555' }}>{r.text}</p>}
+              {user && user.id !== r.reviewer_id && currentMembers.has(r.reviewer_id) && (
+                <div className="mt-2 text-right">
+                  <MemberActions kind="review" targetId={r.id} memberId={r.reviewer_id} memberName={reviewerMap[r.reviewer_id]} canBlock={false} />
+                </div>
+              )}
             </div>
           ))}
         </div>

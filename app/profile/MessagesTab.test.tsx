@@ -3,6 +3,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import MessagesTab, { type MessagesTabExchange } from './MessagesTab'
 import { createClient } from '@/lib/supabase/client'
 
+vi.mock('@/lib/actions/safety', () => ({
+  reportContent: vi.fn(), blockMember: vi.fn(), unblockMember: vi.fn(),
+  getBlockPreview: vi.fn(async () => ({ requested: 0, confirmed: 0 })),
+}))
 vi.mock('@/lib/supabase/client', () => ({
   createClient: vi.fn(),
 }))
@@ -557,5 +561,61 @@ describe('MessagesTab — the other member deleted their account', () => {
     const { container } = show()
     expect(container.textContent).toContain('Sapiens')
     expect(container.querySelector('a[href="/listings/listing-2"]')).not.toBeNull()
+  })
+})
+
+describe('MessagesTab — closed chats, reporting and failed sends', () => {
+  const open = (over: Partial<MessagesTabExchange> = {}, isDemo = true) =>
+    render(<MessagesTab exchanges={[{ ...exchanges[1], ...over }]} userId="me" isDemo={isDemo} selectedId="convo-2" onSelectId={vi.fn()} />)
+
+  it('offers Unblock to the one who blocked', () => {
+    const { container, getByRole, queryByRole, queryByPlaceholderText } = open({ closedReason: 'you_blocked' })
+    expect(container.textContent).toContain('You blocked this member.')
+    expect(getByRole('button', { name: 'Unblock' })).toBeInTheDocument()
+    expect(queryByRole('button', { name: 'Block' })).toBeNull()
+    expect(queryByPlaceholderText('Write a message…')).toBeNull()
+  })
+
+  it('tells the other person only that they cannot message', () => {
+    const { container, queryByRole, queryByPlaceholderText } = open({ closedReason: 'unavailable' })
+    expect(container.textContent).toContain("You can't message this member.")
+    expect(container.textContent).not.toMatch(/blocked|suspended/i)
+    expect(queryByRole('button', { name: 'Unblock' })).toBeNull()
+    expect(queryByPlaceholderText('Write a message…')).toBeNull()
+  })
+
+  it('has Report and Block on a normal chat, but not on support or a deleted member', () => {
+    const normal = open()
+    expect(normal.getByRole('button', { name: 'Report' })).toBeInTheDocument()
+    expect(normal.getByRole('button', { name: 'Block' })).toBeInTheDocument()
+    normal.unmount()
+    const support = open({ type: 'admin', listing_id: null, buyer_id: null, seller_id: null, user_id: 'me', listings: null })
+    expect(support.queryByRole('button', { name: 'Report' })).toBeNull()
+    support.unmount()
+    const gone = open({ seller: { username: null, deleted_at: '2026-12-31T00:00:00Z' } })
+    expect(gone.queryByRole('button', { name: 'Report' })).toBeNull()
+  })
+
+  it('keeps the book title but drops the link when the book is hidden', () => {
+    const { container } = open({ bookVisible: false })
+    expect(container.textContent).toContain('Sapiens')
+    expect(container.querySelector('a[href="/listings/listing-2"]')).toBeNull()
+  })
+
+  it.each([
+    ['Please remove offensive language and try again.', 'Please remove offensive language and try again.'],
+    ['new row violates row-level security policy', "You can't message this member.", '42501'],
+    ['Failed to fetch', "Your message wasn't sent. Please try again."],
+  ])('keeps the text when sending fails (%s)', async (message, shown, code?: string) => {
+    vi.mocked(createClient).mockReturnValue({
+      channel: () => ({ on: () => ({ subscribe: () => ({}) }) }), removeChannel: vi.fn(),
+      from: () => ({ insert: () => ({ select: () => ({ single: async () => ({ data: null, error: { message, code } }) }) }) }),
+    } as any)
+    const { getByPlaceholderText, getByRole, findByRole } = open({}, false)
+    const input = getByPlaceholderText('Write a message…')
+    fireEvent.change(input, { target: { value: 'hello there' } })
+    fireEvent.click(getByRole('button', { name: 'Send' }))
+    expect((await findByRole('alert')).textContent).toBe(shown)
+    expect(input).toHaveValue('hello there')
   })
 })
