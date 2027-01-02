@@ -1,3 +1,5 @@
+import type { BlockedMember } from './BlockedMembers'
+import { displayName } from '@/lib/displayName'
 import { createClient } from '@/lib/supabase/server'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
@@ -28,6 +30,7 @@ export default async function ProfilePage({
   let savedListings: any[] = []
   let tbrEntries: any[] = []
   let transactions: any[] = []
+  let blockedMembers: BlockedMember[] = []
   let bonusPhoneUsed = false
   let queryError: string | null = null
   let unreadCounts = { total: 0, exchanges: 0, tbr: 0, messages: 0 }
@@ -81,13 +84,21 @@ export default async function ProfilePage({
 
       const [{ data: p }, { data: l }] = await Promise.all([
         supabase.rpc('get_my_profile').maybeSingle(),
-        supabase.from('listings').select('*').eq('user_id', user.id).order('created_at', { ascending: false }),
+        supabase.from('listings').select('*').eq('user_id', user.id).neq('status', 'removed').order('created_at', { ascending: false }),
       ])
       profile = p
       listings = l ?? []
       if (profile && !profile.onboarding_bonus_claimed) {
         const { data: used } = await supabase.rpc('my_bonus_phone_used')
         bonusPhoneUsed = used === true
+      }
+
+      const { data: blockRows } = await supabase
+        .from('member_blocks').select('blocked_id').eq('blocker_id', user.id).order('created_at', { ascending: false })
+      const blockedIds = (blockRows ?? []).map((b: any) => b.blocked_id)
+      if (blockedIds.length > 0) {
+        const { data: names } = await supabase.from('profiles').select('id, username, deleted_at').in('id', blockedIds)
+        blockedMembers = blockedIds.map((id: string) => ({ id, name: displayName(names?.find((n: any) => n.id === id), 'Neighbor') }))
       }
 
       const { data: txRows } = await supabase
@@ -186,12 +197,12 @@ export default async function ProfilePage({
 
       if (merged.length > 0) {
         // Fetch listings separately
-        const listingIds = [...new Set(merged.map((r: any) => r.listing_id).filter(Boolean))]
-        const { data: listingRows, error: listingsErr } = await supabase
-          .from('listings').select('id, title, author, photo_url, cover_url, city, pickup_description').in('id', listingIds)
+        // Not read from `listings`: a blocked or suspended member's books are
+        // hidden there, but old chats and History still need their titles.
+        const { data: listingRows, error: listingsErr } = await supabase.rpc('my_exchange_books')
         if (listingsErr) console.error('profile page: listings lookup failed', listingsErr)
         const lm: Record<string, any> = {}
-        for (const l of listingRows ?? []) lm[l.id] = l
+        for (const l of (listingRows ?? []) as any[]) lm[l.id] = l
 
         // Fetch profiles separately. Deliberately no `phone` and no raw
         // address/pickup columns here — a user's phone number and home address
@@ -228,17 +239,23 @@ export default async function ProfilePage({
         const ratingsBySeller: Record<string, number[]> = {}
         for (const r of ratingRows ?? []) (ratingsBySeller[r.seller_id] ??= []).push(r.rating)
 
-        const { data: openDisputeRows } = await supabase
-          .from('disputes').select('conversation_id')
-          .in('conversation_id', merged.map((r: any) => r.id))
-          .eq('status', 'open')
-        const disputedConvoIds = new Set((openDisputeRows ?? []).map((d: any) => d.conversation_id))
+        const [{ data: disputedRows }, { data: closedRows }] = await Promise.all([
+          supabase.rpc('my_disputed_exchanges'),
+          supabase.rpc('my_closed_threads'),
+        ])
+        const disputed: Record<string, { is_open: boolean; settled: boolean }> = {}
+        for (const d of (disputedRows ?? []) as any[]) disputed[d.conversation_id] = d
+        const closed: Record<string, 'you_blocked' | 'unavailable'> = {}
+        for (const c of (closedRows ?? []) as any[]) closed[c.conversation_id] = c.reason
 
         exchanges = merged.map((row: any) => {
           const sellerData = pm[row.seller_id] ?? { username: null, city: null, state: null }
           return {
             ...row,
-            hasOpenDispute: disputedConvoIds.has(row.id),
+            hasOpenDispute: !!disputed[row.id]?.is_open,
+            settledByTeam: !!disputed[row.id]?.settled,
+            closedReason: closed[row.id] ?? null,
+            bookVisible: lm[row.listing_id]?.visible !== false,
             exchange_status: row.exchange_status ?? 'none',
             listings: row.type === 'admin' ? null : (lm[row.listing_id] ?? { title: 'Unknown', author: '', photo_url: null, cover_url: null, city: null, state: null }),
             buyer:    pm[row.buyer_id]   ?? { username: null, city: null, state: null },
@@ -291,6 +308,7 @@ export default async function ProfilePage({
       sendPhoneOtp={sendPhoneOtp}
       verifyPhoneOtp={verifyPhoneOtp}
       bonusPhoneUsed={bonusPhoneUsed}
+      blockedMembers={blockedMembers}
       isDemo={demo}
       initialConversationId={searchParams.conversation ?? null}
     />

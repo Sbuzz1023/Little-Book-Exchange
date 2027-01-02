@@ -1,7 +1,6 @@
 'use server'
 
 import { cookies } from 'next/headers'
-import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { friendlyDbError } from '@/lib/friendlyDbError'
 import { notifyAdminsOfDispute } from '@/lib/disputes/notifyAdmins'
@@ -72,7 +71,8 @@ export async function blockMember(memberId: string): Promise<Result> {
   for (const id of result.dispute_ids ?? []) {
     try { await notifyAdminsOfDispute(id) } catch {}
   }
-  revalidatePath('/', 'layout')
+  // No revalidatePath: it would re-render a listing page, now hidden, as "not
+  // found" under the open dialog. The screens refresh when it closes.
   return { ok: true }
 }
 
@@ -83,6 +83,5 @@ export async function unblockMember(memberId: string): Promise<Result> {
 
   const { error } = await supabase.rpc('unblock_member', { p_member: memberId })
   if (error) return { ok: false, error: friendlyDbError(error.message, 'Could not unblock this member. Please try again.') }
-  revalidatePath('/', 'layout')
   return { ok: true }
 }

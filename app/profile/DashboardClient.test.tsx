@@ -3,6 +3,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import DashboardClient from './DashboardClient'
 import { createClient } from '@/lib/supabase/client'
 
+vi.mock('@/lib/actions/safety', () => ({
+  reportContent: vi.fn(), blockMember: vi.fn(), unblockMember: vi.fn(),
+  getBlockPreview: vi.fn(async () => ({ requested: 0, confirmed: 0 })),
+}))
 vi.mock('@/lib/supabase/client', () => ({
   createClient: vi.fn(),
 }))
@@ -914,5 +918,12 @@ describe('DashboardClient — Exchanges section titles', () => {
     render(<DashboardClient {...baseProps} exchanges={[]} defaultTab="exchanges" />)
     expect(screen.getByRole('heading', { name: /^Sold \/ Requested/ })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /^Bought \/ Requested/ })).toBeInTheDocument()
+  })
+})
+
+describe('DashboardClient — blocked members', () => {
+  it('lists them in Profile', () => {
+    render(<DashboardClient {...baseProps} exchanges={[]} defaultTab="account" blockedMembers={[{ id: 'x', name: 'Xan' }]} />)
+    expect(screen.getByRole('button', { name: 'Unblock Xan' })).toBeInTheDocument()
   })
 })

@@ -7,18 +7,24 @@ vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('NOT_FOUND
 vi.mock('./actions', () => ({ startConversationAction: vi.fn(), requestBookAction: vi.fn() }))
 vi.mock('@/lib/actions/tbrEntries', () => ({ addTbrEntry: vi.fn() }))
 vi.mock('@/lib/actions/savedListings', () => ({ saveListingAndGoToWallet: vi.fn() }))
+vi.mock('@/lib/actions/safety', () => ({ reportContent: vi.fn(), blockMember: vi.fn(), getBlockPreview: vi.fn() }))
 vi.mock('@/components/HeartButton', () => ({ default: () => <button>Save</button> }))
 
 let listing: Record<string, unknown>
+let user: { id: string } | null = null
+let rpcs: Record<string, unknown> = {}
 const selects: Record<string, string> = {}
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => ({
-    auth: { getUser: async () => ({ data: { user: null } }) },
+    auth: { getUser: async () => ({ data: { user } }) },
+    rpc: (fn: string) => Object.assign(Promise.resolve({ data: rpcs[fn] ?? null }), { maybeSingle: async () => ({ data: rpcs[fn] ?? null }) }),
     from: (table: string) => {
-      const result = table === 'listings' ? { data: listing } : { data: [{ rating: 5 }] }
+      const result = table === 'listings' ? { data: listing }
+        : table === 'conversations' ? { data: [{ listing_id: 'hidden-book', exchange_status: 'confirmed' }] }
+        : { data: [{ rating: 5 }] }
       const chain: any = {
         select: (cols: string) => { selects[table] = cols; return chain },
-        eq: () => chain, order: () => chain, single: async () => result,
+        eq: () => chain, neq: () => chain, maybeSingle: async () => ({ data: null }), order: () => chain, single: async () => result,
         then: (r: (v: unknown) => void) => Promise.resolve(result).then(r),
       }
       return chain
@@ -26,7 +32,7 @@ vi.mock('@/lib/supabase/server', () => ({
   }),
 }))
 
-const show = async () => render(await ListingDetailPage({ params: { id: 'l1' }, searchParams: {} }))
+const show = async (searchParams = {}) => render(await ListingDetailPage({ params: { id: 'l1' }, searchParams }))
 
 describe('listing page and deleted members', () => {
   beforeEach(() => {
@@ -57,5 +63,36 @@ describe('listing page and deleted members', () => {
     const { container } = await show()
     expect(container.textContent).toContain('Listed by sally')
     expect(container.querySelector('a[href="/sellers/s1/reviews"]')).not.toBeNull()
+  })
+})
+
+describe('listing page for a signed-in member', () => {
+  beforeEach(() => {
+    user = { id: 'me' }
+    rpcs = { get_my_profile: { credits: 2 }, my_exchange_books: [{ id: 'hidden-book', status: 'sold', book_count: 2 }] }
+    listing = {
+      id: 'l1', user_id: 's1', title: 'Emma', author: 'Jane Austen', condition: 'good', city: '', status: 'active',
+      profiles: { id: 's1', username: 'sally', city: '', deleted_at: null },
+    }
+  })
+
+  it('offers Report and Block on someone else’s book only', async () => {
+    const first = await show()
+    expect(screen.getByRole('button', { name: 'Report' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Block' })).toBeInTheDocument()
+    first.unmount()
+    user = { id: 's1' }
+    const own = await show()
+    expect(screen.queryByRole('button', { name: 'Report' })).toBeNull()
+    own.unmount()
+    user = null
+    await show()
+    expect(screen.queryByRole('button', { name: 'Report' })).toBeNull()
+  })
+
+  it('counts credits held by a book it can no longer show', async () => {
+    const { container } = await show({ insufficient_credits: '1' })
+    expect(container.textContent).toMatch(/2 credits/)
+    expect(container.textContent).toMatch(/pending|held|hold|waiting/i)
   })
 })

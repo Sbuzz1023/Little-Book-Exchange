@@ -413,6 +413,11 @@
 .home-v2 .dash-msg-time.is-mine { text-align: right; margin-left: 0; }
 
 /* Composer / read-only notice */
+.home-v2 .dash-msg-head-actions { margin-left: auto; flex-shrink: 0; }
+.home-v2 .dash-msg-send-error {
+  flex-shrink: 0; padding: 8px 16px; background: var(--surface); text-align: center;
+  font-size: 13px; font-weight: 800; color: var(--brick);
+}
 .home-v2 .dash-msg-readonly {
   flex-shrink: 0; padding: 14px 16px; background: var(--surface); border-top: 1px solid var(--line);
   text-align: center; font-size: 13px; font-weight: 700; color: var(--ink-faint);

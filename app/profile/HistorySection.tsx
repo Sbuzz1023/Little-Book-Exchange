@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { StarRatingBadge, StarRatingPicker } from '@/components/StarRating'
 import { thumbnailUrl } from '@/lib/listingPhotos'
 import { displayName } from '@/lib/displayName'
-import { cancelledMessage } from '@/lib/cancelledMessage'
+import { cancelledMessage, type CancelReason } from '@/lib/cancelledMessage'
 import ExchangeSectionHeader from './ExchangeSectionHeader'
 
 const COVER_GRADIENTS = [
@@ -36,6 +36,9 @@ export type HistoryExchange = {
   exchange_status: string
   completed_at: string | null
   completion_type?: string | null
+  cancel_reason?: CancelReason | null
+  // An admin decided the outcome of a dispute about it.
+  settledByTeam?: boolean
   listings: { title: string; author: string; photo_url?: string | null; cover_url?: string | null }
   buyer: { username?: string | null; name?: string | null; deleted_at?: string | null }
   seller: { username?: string | null; name?: string | null; deleted_at?: string | null }
@@ -151,6 +154,7 @@ export default function HistorySection({
                   )}
                 </div>
                 )}
+                {isCompleted && ex.settledByTeam && <p className="dash-hcard-note">Our team settled this exchange.</p>}
                 <p className="font-semibold text-[11px]" style={{ color: '#ccc' }}>{formatDate(ex.completed_at)}</p>
               </div>
 

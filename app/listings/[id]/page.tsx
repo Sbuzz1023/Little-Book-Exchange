@@ -17,7 +17,8 @@ import { getListingAvailability } from '@/lib/listingAvailability'
 import type { ListingStatus } from '@/lib/types'
 import { addTbrEntry } from '@/lib/actions/tbrEntries'
 import { saveListingAndGoToWallet } from '@/lib/actions/savedListings'
-import { creditShortfall, type CreditShortfall, type OpenRequestRow } from '@/lib/creditCheck'
+import MemberActions from '@/components/MemberActions'
+import { creditShortfall, withBooks, type CreditShortfall } from '@/lib/creditCheck'
 import '../../home.css'
 import './detail.css'
 
@@ -103,13 +104,14 @@ export default async function ListingDetailPage({ params, searchParams }: { para
   if (user && searchParams.insufficient_credits === '1') {
     try {
       const supabase = createClient()
-      const [{ data: p }, { data: rows }] = await Promise.all([
+      const [{ data: p }, { data: rows }, { data: books }] = await Promise.all([
         supabase.rpc('get_my_profile').maybeSingle<{ credits: number }>(),
         supabase.from('conversations')
-          .select('exchange_status, listings(status, book_count)')
+          .select('exchange_status, listing_id')
           .eq('buyer_id', user.id).neq('listing_id', params.id),
+        supabase.rpc('my_exchange_books'),
       ])
-      if (p) shortfall = creditShortfall(p.credits, (rows ?? []) as unknown as OpenRequestRow[], listing.book_count ?? 1)
+      if (p) shortfall = creditShortfall(p.credits, withBooks(rows ?? [], (books ?? []) as { id: string; status: string; book_count: number | null }[]), listing.book_count ?? 1)
     } catch {}
   }
 
@@ -231,6 +233,11 @@ export default async function ListingDetailPage({ params, searchParams }: { para
                 </div>
               )}
             </div>
+            {isLoggedIn && !isOwner && !listing.profiles?.deleted_at && (
+              <div className="ld-safety">
+                <MemberActions kind="listing" targetId={listing.id} memberId={listing.user_id} memberName={sellerName} />
+              </div>
+            )}
           </div>
         </div>
       </div>

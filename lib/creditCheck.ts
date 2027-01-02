@@ -9,6 +9,18 @@ export type OpenRequestRow = {
   listings: { status: string; book_count: number | null } | null
 }
 
+// A buyer's exchanges with their books from my_exchange_books(), which still
+// returns books that are hidden from them and may be holding credits.
+export function withBooks(
+  exchanges: { listing_id: string | null; exchange_status: string }[],
+  books: { id: string; status: string; book_count: number | null }[],
+): OpenRequestRow[] {
+  return exchanges.map(({ listing_id, exchange_status }) => {
+    const book = books.find(b => b.id === listing_id)
+    return { exchange_status, listings: book ? { status: book.status, book_count: book.book_count } : null }
+  })
+}
+
 // A request holds its credits from the moment it's made until the exchange
 // completes (when they're actually deducted) or ends. Listing status doesn't
 // matter: confirming marks the listing sold while the pickup is still to come.
