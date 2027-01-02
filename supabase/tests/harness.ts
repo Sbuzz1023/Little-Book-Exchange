@@ -5,9 +5,9 @@
 // anon/authenticated roles and Supabase's default grants.
 import { PGlite } from '@electric-sql/pglite'
 import { citext } from '@electric-sql/pglite/contrib/citext'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 const SUPABASE_STUBS = `
 create role anon nologin;
@@ -50,10 +50,32 @@ alter default privileges in schema public grant all on sequences to anon, authen
 alter default privileges in schema public grant execute on functions to anon, authenticated;
 `
 
+const CACHE = join(process.cwd(), 'node_modules', '.cache', 'lbe-test-db')
+
+// Loading the schema takes seconds, and every test file needs its own database.
+// The loaded one is saved under a hash of everything that went into it, so any
+// change to schema.sql or the stubs makes a new one.
 export async function createTestDb(): Promise<PGlite> {
-  const db = new PGlite({ extensions: { citext } })
+  const schema = readFileSync(join(process.cwd(), 'supabase', 'schema.sql'), 'utf8')
+  const version = readFileSync(join(process.cwd(), 'node_modules', '@electric-sql', 'pglite', 'package.json'), 'utf8')
+  const snapshot = join(CACHE, `${createHash('sha256').update(version).update(SUPABASE_STUBS).update(schema).digest('hex')}.tar`)
+  if (existsSync(snapshot)) {
+    return PGlite.create({ extensions: { citext }, loadDataDir: new Blob([readFileSync(snapshot)]) })
+  }
+
+  const db = await PGlite.create({ extensions: { citext } })
   await db.exec(SUPABASE_STUBS)
-  await db.exec(readFileSync(join(process.cwd(), 'supabase', 'schema.sql'), 'utf8'))
+  await db.exec(schema)
+  // Written under another name first, so a parallel test file never reads half of it.
+  const partial = `${snapshot}.${randomUUID()}`
+  mkdirSync(CACHE, { recursive: true })
+  // Each copy is about 40 MB. Clear ones from earlier days.
+  for (const name of readdirSync(CACHE)) {
+    const old = join(CACHE, name)
+    try { if (Date.now() - statSync(old).mtimeMs > 86_400_000) rmSync(old) } catch {}
+  }
+  writeFileSync(partial, Buffer.from(await (await db.dumpDataDir('none')).arrayBuffer()))
+  try { renameSync(partial, snapshot) } catch { rmSync(partial, { force: true }) }
   return db
 }
 
