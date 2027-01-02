@@ -3112,6 +3112,29 @@ alter table member_blocks enable row level security;
 -- Private: profiles has no table-level select grant, so members can't read it.
 alter table profiles add column if not exists suspended_at timestamptz;
 
+-- Members can update their own row, so without this an active member could mark
+-- themselves suspended or deleted and skip everything that goes with it. Runs
+-- as the caller on purpose: inside the site's own functions the role is their
+-- owner, so only direct updates are refused. Named to run after the guards that
+-- give suspended and deleted members their own message.
+create or replace function refuse_writing_status()
+returns trigger as $$
+begin
+  if current_user in ('anon', 'authenticated') then
+    raise exception 'Account status can''t be changed directly.';
+  end if;
+  return new;
+end;
+$$ language plpgsql set search_path = public, pg_temp;
+drop trigger if exists refuse_writing_status_trigger on profiles;
+create trigger refuse_writing_status_trigger before update on profiles
+  for each row when (old.suspended_at is distinct from new.suspended_at or old.deleted_at is distinct from new.deleted_at)
+  execute procedure refuse_writing_status();
+
+-- Only deny_request uses this, as its owner. Called directly, it let a blocked
+-- or suspended member send the other person false "declined" notices.
+revoke execute on function create_notification(uuid, text, uuid) from public, anon, authenticated;
+
 -- Helpers that could tell someone they were blocked. Supabase's API only
 -- exposes the public schema, so policies can use these but members can't.
 create schema if not exists lbe_private;
@@ -3162,7 +3185,7 @@ end $$;
 create policy "Listings are viewable unless hidden" on listings for select using (
   user_id = (select auth.uid())
   or (select lbe_private.is_admin())
-  or user_id not in (select lbe_private.hidden_owner_ids())
+  or (status <> 'removed' and user_id not in (select lbe_private.hidden_owner_ids()))
 );
 create policy "Listing books follow their listing" on listing_books for select using (
   exists (select 1 from listings l where l.id = listing_id)
@@ -3177,7 +3200,7 @@ returns table (
 ) as $$
   select l.id, l.title, l.author, l.photo_url, l.cover_url, l.city, l.pickup_description, l.status, l.book_count,
          l.user_id = auth.uid() or lbe_private.is_admin()
-           or l.user_id not in (select lbe_private.hidden_owner_ids())
+           or (l.status <> 'removed' and l.user_id not in (select lbe_private.hidden_owner_ids()))
   from listings l
   where exists (select 1 from conversations c where c.listing_id = l.id and auth.uid() in (c.buyer_id, c.seller_id));
 $$ language sql stable security definer set search_path = public, pg_temp;
@@ -3484,7 +3507,9 @@ create policy "Members see disputes they filed" on disputes for select using (
 create or replace function my_disputed_exchanges()
 returns table (conversation_id uuid, is_open boolean, settled boolean) as $$
   select c.id, bool_or(d.status = 'open'),
-         coalesce((array_agg(d.outcome order by d.created_at desc))[1] in ('completed', 'cancelled'), false)
+         -- Only a dispute settled as complete ended the exchange. After a cancelled
+         -- one, the same chat can be requested again and finish normally.
+         coalesce(bool_or(d.outcome = 'completed'), false)
   from conversations c join disputes d on d.conversation_id = c.id
   where auth.uid() in (c.buyer_id, c.seller_id)
   group by c.id;

@@ -188,3 +188,23 @@ describe('admin_set_suspended', () => {
     expect(await del()).toBe('ok')
   })
 })
+
+describe('account status is set only by the site', () => {
+  it.each(['suspended_at', 'deleted_at'])('an active member cannot set their own %s', async column => {
+    const me = await createUser(db)
+    await expect(asUser(db, me, `update profiles set ${column} = now() where id = $1`, [me])).rejects.toThrow()
+    expect(await one(`select ${column} as at from profiles where id = $1`, [me])).toEqual({ at: null })
+  })
+
+  it('still lets members edit their profile', async () => {
+    const me = await createUser(db)
+    await asUser(db, me, `update profiles set city = 'Peoria' where id = $1`, [me])
+    expect(await one('select city from profiles where id = $1', [me])).toEqual({ city: 'Peoria' })
+  })
+
+  it('nobody can send another member a notification directly', async () => {
+    const [me, other] = [await createUser(db), await createUser(db)]
+    const chat = await seedConversation(db, { listingId: await seedListing(db, me), buyerId: other, sellerId: me, status: 'declined' })
+    await expect(call(db, me, `create_notification($1, 'purchase_decision', $2)`, [other, chat])).rejects.toThrow(/permission denied/)
+  })
+})

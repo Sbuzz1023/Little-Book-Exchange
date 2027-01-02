@@ -604,11 +604,12 @@ describe('MessagesTab — closed chats, reporting and failed sends', () => {
 
   it.each([
     ['Please remove offensive language and try again.', 'Please remove offensive language and try again.'],
-    ['new row violates row-level security policy', "Your message wasn't sent. Please try again."],
-  ])('keeps the text when sending fails (%s)', async (message, shown) => {
+    ['new row violates row-level security policy', "You can't message this member.", '42501'],
+    ['Failed to fetch', "Your message wasn't sent. Please try again."],
+  ])('keeps the text when sending fails (%s)', async (message, shown, code?: string) => {
     vi.mocked(createClient).mockReturnValue({
       channel: () => ({ on: () => ({ subscribe: () => ({}) }) }), removeChannel: vi.fn(),
-      from: () => ({ insert: () => ({ select: () => ({ single: async () => ({ data: null, error: { message } }) }) }) }),
+      from: () => ({ insert: () => ({ select: () => ({ single: async () => ({ data: null, error: { message, code } }) }) }) }),
     } as any)
     const { getByPlaceholderText, getByRole, findByRole } = open({}, false)
     const input = getByPlaceholderText('Write a message…')

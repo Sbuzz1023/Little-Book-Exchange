@@ -178,3 +178,17 @@ describe('admin_member_records', () => {
     expect(await asUser(db, await createUser(db), 'select * from admin_member_records()')).toEqual([])
   })
 })
+
+describe('a listing that was taken down', () => {
+  it('can be read only by its owner and admins, and old chats keep the title', async () => {
+    const [owner, buyer, admin] = [await createUser(db), await createUser(db), await createUser(db, { isAdmin: true })]
+    const listing = await seedListing(db, owner, { bundleBooks: 1 })
+    await seedConversation(db, { listingId: listing, buyerId: buyer, sellerId: owner })
+    expect(await call(db, admin, 'admin_take_down_listing($1)', [listing])).toBe('ok')
+    const seen = async (who: string | null) =>
+      [(await asUser(db, who, 'select id from listings where id = $1', [listing])).length,
+       (await asUser(db, who, 'select id from listing_books where listing_id = $1', [listing])).length]
+    expect([await seen(null), await seen(buyer), await seen(owner), await seen(admin)]).toEqual([[0, 0], [0, 0], [1, 1], [1, 1]])
+    expect(await asUser(db, buyer, 'select title, visible from my_exchange_books()')).toEqual([{ title: 'Dune', visible: false }])
+  })
+})

@@ -74,7 +74,7 @@ it('unblockMember and getBlockPreview call their functions', async () => {
   rpcResult = { data: { requested: 1, confirmed: 2 }, error: null }
   expect(await getBlockPreview('them')).toEqual({ requested: 1, confirmed: 2 })
   rpcResult = { data: null, error: { message: 'x' } }
-  expect(await getBlockPreview('them')).toEqual({ requested: 0, confirmed: 0 })
+  expect(await getBlockPreview('them')).toBeNull()
 })
 
 const everyAction: [string, () => Promise<unknown>][] = [

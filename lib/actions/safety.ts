@@ -49,13 +49,13 @@ export async function reportContent(
   return { ok: true }
 }
 
-export async function getBlockPreview(memberId: string): Promise<{ requested: number; confirmed: number }> {
-  const none = { requested: 0, confirmed: 0 }
-  if (isDemo()) return none
+// Null when it couldn't be checked.
+export async function getBlockPreview(memberId: string): Promise<{ requested: number; confirmed: number } | null> {
+  if (isDemo()) return { requested: 0, confirmed: 0 }
   const supabase = await signedInClient()
-  if (!supabase) return none
+  if (!supabase) return null
   const { data } = await supabase.rpc('block_preview', { p_member: memberId })
-  return (data as { requested: number; confirmed: number } | null) ?? none
+  return data as { requested: number; confirmed: number } | null
 }
 
 export async function blockMember(memberId: string): Promise<Result> {

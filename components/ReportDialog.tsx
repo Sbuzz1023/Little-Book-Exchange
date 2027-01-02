@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { blockMember, reportContent } from '@/lib/actions/safety'
 import { REPORT_REASONS, type ReportKind, type ReportReason } from '@/lib/reports/types'
 import SafetyDialog from './SafetyDialog'
-import { BlockConsequences } from './BlockDialog'
+import { BlockConsequences, useBlockPreview } from './BlockDialog'
 
 const FAILED = 'Could not send your report. Please try again.'
 
@@ -22,6 +22,7 @@ export default function ReportDialog({ kind, targetId, memberId, memberName, can
   const [reason, setReason] = useState<ReportReason | null>(null)
   const [note, setNote] = useState('')
   const [alsoBlock, setAlsoBlock] = useState(false)
+  const preview = useBlockPreview(memberId, alsoBlock)
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(false)
   const [blocked, setBlocked] = useState(false)
@@ -84,7 +85,7 @@ export default function ReportDialog({ kind, targetId, memberId, memberName, can
             <input type="checkbox" checked={alsoBlock} onChange={e => setAlsoBlock(e.target.checked)} />Also block {memberName}
           </label>
         )}
-        {alsoBlock && <BlockConsequences memberId={memberId} />}
+        {alsoBlock && <BlockConsequences preview={preview} />}
         {disputeHref && (
           <p className="safety-hint">
             A report doesn&apos;t pause an exchange. If your book or credits are at risk, <Link href={disputeHref}>open a dispute</Link> too.
@@ -92,7 +93,7 @@ export default function ReportDialog({ kind, targetId, memberId, memberName, can
         )}
         {error && <p className="safety-error" role="alert">{error}</p>}
         <div className="safety-actions">
-          <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Sending…' : 'Send report'}</button>
+          <button type="submit" className="btn btn-primary" disabled={busy || (alsoBlock && preview === undefined)}>{busy ? 'Sending…' : 'Send report'}</button>
           <button type="button" className="btn btn-outline" onClick={onClose}>Cancel</button>
         </div>
       </form>

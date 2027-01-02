@@ -241,7 +241,13 @@ export default function MessagesTab({
     } catch (err) {
       // Give the text back, unless they've already started typing something new.
       setBody(current => current || text)
-      setSendError(friendlyDbError((err as { message?: string } | null)?.message, "Your message wasn't sent. Please try again."))
+      const { code, message } = (err ?? {}) as { code?: string; message?: string }
+      // 42501: the database's rules refused it, so trying again won't help. They
+      // blocked you, or were suspended, while this chat was open.
+      const fallback = code === '42501' && convo.type !== 'admin'
+        ? "You can't message this member."
+        : "Your message wasn't sent. Please try again."
+      setSendError(friendlyDbError(message, fallback))
     }
   }
 

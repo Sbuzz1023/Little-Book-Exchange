@@ -109,7 +109,7 @@ describe('admin_settle_dispute', () => {
       for (const who of [d.buyer, d.seller]) {
         expect((await db.query('select title from notifications where user_id = $1 and type = $2', [who, type])).rows).toEqual([{ title }])
       }
-      expect(await asUser(db, d.seller, 'select settled, is_open from my_disputed_exchanges()')).toEqual([{ settled: true, is_open: false }])
+      expect(await asUser(db, d.seller, 'select settled, is_open from my_disputed_exchanges()')).toEqual([{ settled: outcome === 'completed', is_open: false }])
     })
 
   it('is the only way an exchange with an open dispute can end', async () => {
@@ -131,5 +131,20 @@ describe('admin_settle_dispute', () => {
     expect(await settle(d.id, 'completed', d.seller)).toBe('not_allowed')
     expect(await call(db, d.seller, 'admin_set_dispute_counts($1, false)', [d.id])).toBe('not_allowed')
     expect(await settle('00000000-0000-0000-0000-000000000000', 'completed')).toBe('not_found')
+  })
+})
+
+describe('the "settled by our team" label', () => {
+  it('is only for an exchange our team completed', async () => {
+    const [seller, buyer] = [await createUser(db), await createUser(db)]
+    const convo = await seedConversation(db, { listingId: await seedListing(db, seller, { status: 'sold' }), buyerId: buyer, sellerId: seller, status: 'completed' })
+    const settledAs = (outcome: string, at: string) => db.query(
+      `insert into disputes (conversation_id, reporter_id, message, status, outcome, created_at, resolved_at) values ($1, $2, 'x', 'resolved', $3, $4, now())`, [convo, buyer, outcome, at])
+    const label = async () => (await asUser<{ settled: boolean }>(db, buyer, 'select settled from my_disputed_exchanges()'))[0].settled
+    await settledAs('cancelled', '2026-12-01') // then requested again and finished normally
+    expect(await label()).toBe(false)
+    await settledAs('completed', '2026-12-02')
+    await settledAs('closed', '2026-12-03')
+    expect(await label()).toBe(true)
   })
 })
