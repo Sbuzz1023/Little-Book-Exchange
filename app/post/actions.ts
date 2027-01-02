@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
+import { friendlyDbError } from '@/lib/friendlyDbError'
 import { validateOpenLibraryMatch } from '@/lib/parseListingForm'
 import { buildListingPayload, listingErrorMessage } from '@/lib/listingPayload'
 
@@ -23,7 +24,8 @@ async function uploadPhoto(
   return publicUrl
 }
 
-export async function createListing(formData: FormData) {
+// A refusal by the database is returned, not redirected, so the form keeps what was typed.
+export async function createListing(formData: FormData): Promise<{ error: string } | void> {
   try {
     const supabase = createClient()
     const { data: { user } } = await supabase.auth.getUser()
@@ -43,7 +45,7 @@ export async function createListing(formData: FormData) {
 
     const { data, error } = await supabase.rpc('create_listing', { p_listing: listing, p_books: books })
     const result = data as { status: string; id?: string } | null
-    if (error || !result) redirect(`/post?error=${encodeURIComponent(error?.message || 'Failed to post listing')}`)
+    if (error || !result) return { error: friendlyDbError(error?.message, 'Could not post your listing. Please try again.') }
     if (result!.status !== 'ok' || !result!.id) redirect(`/post?error=${encodeURIComponent(listingErrorMessage(result!.status))}`)
 
     redirect(`/listings/${result!.id}`)
@@ -55,7 +57,7 @@ export async function createListing(formData: FormData) {
   }
 }
 
-export async function updateListing(listingId: string, formData: FormData) {
+export async function updateListing(listingId: string, formData: FormData): Promise<{ error: string } | void> {
   try {
     const supabase = createClient()
     const { data: { user } } = await supabase.auth.getUser()
@@ -86,7 +88,7 @@ export async function updateListing(listingId: string, formData: FormData) {
     const { listing, books } = buildListingPayload(formData, { photo_url, photo_url_2, photo_url_3 })
 
     const { data: status, error } = await supabase.rpc('update_listing', { p_listing_id: listingId, p_listing: listing, p_books: books })
-    if (error) redirect(`/listings/${listingId}/edit?error=${encodeURIComponent(error.message)}`)
+    if (error) return { error: friendlyDbError(error.message, 'Could not save your changes. Please try again.') }
     if (status !== 'ok') redirect(`/listings/${listingId}/edit?error=${encodeURIComponent(listingErrorMessage(String(status)))}`)
 
     redirect('/profile?tab=listings')

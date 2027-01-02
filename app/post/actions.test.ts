@@ -65,3 +65,20 @@ describe('updateListing', () => {
     expect(rpcMock).not.toHaveBeenCalled()
   })
 })
+
+describe('a listing the database refuses', () => {
+  const offensive = 'Please remove offensive language and try again.'
+  // Returned, not redirected: a redirect reloads the form and loses what was typed.
+  it('hands back the word filter message when posting or editing', async () => {
+    existing = { data: { status: 'active' } }
+    rpcResult = { data: null, error: { message: offensive } }
+    expect(await createListing(form(valid))).toEqual({ error: offensive })
+    expect(await updateListing('listing-1', form(valid))).toEqual({ error: offensive })
+  })
+
+  it('never shows a raw database error', async () => {
+    rpcResult = { data: null, error: { message: 'relation "x" violates y' } }
+    expect(await createListing(form(valid))).toEqual({ error: 'Could not post your listing. Please try again.' })
+    expect(await updateListing('listing-1', form(valid))).toEqual({ error: 'Could not save your changes. Please try again.' })
+  })
+})

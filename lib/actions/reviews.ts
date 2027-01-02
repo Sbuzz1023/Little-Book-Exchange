@@ -1,6 +1,7 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
+import { friendlyDbError } from '@/lib/friendlyDbError'
 import { requireAdmin } from './libraryLocations'
 
 export async function submitReview(formData: FormData): Promise<{ ok: boolean; error?: string }> {
@@ -21,7 +22,7 @@ export async function submitReview(formData: FormData): Promise<{ ok: boolean; e
     text,
   })
 
-  if (error) return { ok: false, error: error.message }
+  if (error) return { ok: false, error: friendlyDbError(error.message, 'Could not submit your review. Please try again.') }
   return { ok: true }
 }
 

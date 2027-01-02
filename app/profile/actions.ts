@@ -1,5 +1,6 @@
 'use server'
 
+import { friendlyDbError } from '@/lib/friendlyDbError'
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
@@ -57,7 +58,7 @@ export async function updateProfile(formData: FormData) {
   if (error) {
     const message = error.code === '23505'
       ? 'That username is already taken — try another.'
-      : 'Something went wrong saving your changes. Please try again.'
+      : friendlyDbError(error.message, 'Something went wrong saving your changes. Please try again.')
     redirect(`/profile?tab=account&error=${encodeURIComponent(message)}`)
   }
 
