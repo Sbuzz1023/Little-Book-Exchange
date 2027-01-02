@@ -1,7 +1,7 @@
 # Report, Block, Suspend and Settling Disputes (iPhone App, Project 2 of 6, part 2)
 
 **Date:** 2027-01-01
-**Status:** Waiting for Sean's approval
+**Status:** Approved 2027-01-01
 
 Part 1 was account deletion (shipped). Verified phone sign-up is its own later piece, waiting on Twilio. Privacy policy and terms come after that. This replaces the notes in `2026-12-31-report-and-block-notes.md`, except their sign-up section.
 
@@ -167,8 +167,8 @@ One new migration block at the end of `supabase/schema.sql`, also saved to `LBE 
 - `member_blocks`: blocker, blocked, date; one row per pair and direction. Members read only rows where they are the blocker; admins read all. Changed only through functions.
 - `reports`: reporter, reported member, kind, target id, reason, note, saved copy, status (`open`, `actioned`, `dismissed`), dates, who closed it, `admin_read_at`, `admin_notified_at`. Admins only. Target ids have no foreign key, so reports outlive the content.
 - `disputes`: adds `source` (`member`, `block`, `suspend`), `outcome` (`completed`, `cancelled`, `dismissed`, `closed`), `counts` (default true) and `settled_by`. `reporter_id` becomes optional, since a suspension has no reporter. New settlements use status `resolved`.
-- `conversations`: adds `cancel_reason` (`account_deleted`, `member`, `buyer`, `admin`), existing cancelled rows filled in as `account_deleted`, and a start time for the 48-hour wait that `resolve_pickup` uses in place of the pickup mark when set.
-- `profiles`: adds private `suspended_at` and `suspended_reason`.
+- `conversations`: adds `cancel_reason` (`account_deleted`, `member`, `buyer`, `admin`; empty means `account_deleted`) and a start time for the 48-hour wait that `resolve_pickup` uses in place of the pickup mark when set.
+- `profiles`: adds private `suspended_at`. Reasons go in an admin-only `suspensions` table, because members can read their whole own profile.
 - A private word list table.
 
 ### Hiding listings
